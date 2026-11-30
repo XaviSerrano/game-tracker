@@ -69,7 +69,7 @@ export function LegalPage({ kind, onHome }: { kind: LegalPageKind; onHome: () =>
   return <div className="min-h-screen text-slate-200 font-sans">
     <header className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4 sm:px-8">
       <a href="/" onClick={event => { event.preventDefault(); onHome(); }} aria-label={language === 'es' ? 'Volver al inicio' : 'Back home'}>
-        <img src="/logo/svg/gametracker-monogram-white.svg" alt="GameTracker" className="h-6 w-auto" />
+        <img src="/logo/emerald/new_logo_emerald-256.png" alt="GameTracker" className="size-9 object-contain" />
       </a>
       <LanguageSelector compact />
     </header>

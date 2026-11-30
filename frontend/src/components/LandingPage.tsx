@@ -93,7 +93,7 @@ export const LandingPage: FC<LandingPageProps> = ({ onDiscover, onGoRoadmap, onO
             aria-label={t('Volver al inicio')}
             className="flex shrink-0 items-center gap-2.5 rounded-lg text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
           >
-            <img src="/logo/svg/gametracker-monogram-white.svg" alt="" aria-hidden="true" className="h-6 w-auto sm:h-7" />
+            <img src="/logo/emerald/new_logo_emerald-256.png" alt="" aria-hidden="true" className="size-9 object-contain sm:size-10" />
           </a>
 
           <nav aria-label={t('Navegación principal')} className="hidden items-center justify-center gap-4 whitespace-nowrap md:col-span-2 md:col-start-1 md:row-start-2 md:flex md:py-2 lg:col-span-1 lg:col-start-2 lg:row-start-1 lg:py-0 xl:gap-7">
@@ -393,7 +393,7 @@ export const LandingPage: FC<LandingPageProps> = ({ onDiscover, onGoRoadmap, onO
                 aria-label={t('Volver al inicio')}
                 className="flex shrink-0 items-center gap-2.5 rounded-lg text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
               >
-                <img src="/logo/svg/gametracker-monogram-white.svg" alt="" aria-hidden="true" className="h-6 w-auto sm:h-7" />
+                <img src="/logo/emerald/new_logo_emerald-256.png" alt="" aria-hidden="true" className="size-9 object-contain sm:size-10" />
               </a>
               <p className="mt-3 text-sm leading-6 text-slate-400">{t('Tu biblioteca gamer, a tu manera.')}</p>
             </div>

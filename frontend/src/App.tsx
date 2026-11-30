@@ -378,7 +378,7 @@ export default function App() {
               aria-label={t('Volver al inicio')}
               className="flex shrink-0 items-center gap-2.5 rounded-lg text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
             >
-              <img src="/logo/svg/gametracker-monogram-white.svg" alt="" aria-hidden="true" className="h-6 w-auto sm:h-7" />
+              <img src="/logo/emerald/new_logo_emerald-256.png" alt="" aria-hidden="true" className="size-9 object-contain sm:size-10" />
             </a>
             <p className="mt-3 text-sm leading-6 text-slate-400">{t('Tu biblioteca gamer, a tu manera.')}</p>
           </div>
@@ -454,7 +454,7 @@ export default function App() {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="text-center space-y-3">
-          <img src="/logo/svg/gametracker-monogram-white.svg" alt="" aria-hidden="true" className="h-10 w-auto animate-bounce mx-auto" />
+          <img src="/logo/emerald/new_logo_emerald-256.png" alt="" aria-hidden="true" className="mx-auto size-20 animate-bounce object-contain" />
           <p className="text-xs text-slate-500 font-mono tracking-widest animate-pulse">{t('CARGANDO GAMETRACKER...')}</p>
         </div>
       </div>
@@ -484,7 +484,7 @@ export default function App() {
                 aria-label={t('Volver al inicio')}
                 className="flex items-center gap-2.5 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
               >
-                <img src="/logo/svg/gametracker-monogram-white.svg" alt="" aria-hidden="true" className="h-5 w-auto" />
+                <img src="/logo/emerald/new_logo_emerald-256.png" alt="" aria-hidden="true" className="size-8 object-contain" />
               </a>
               <div className="flex max-w-full items-center gap-3">
                 <a href="/roadmap" onClick={event => { event.preventDefault(); handleGoRoadmap(); }} className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-indigo-300/20 bg-indigo-400/[0.08] px-3 text-xs font-bold text-indigo-200 transition hover:bg-indigo-400/[0.14] hover:text-white focus-visible:outline-2 focus-visible:outline-indigo-300">
@@ -682,7 +682,7 @@ export default function App() {
             aria-label={t('Volver al inicio')}
             className="flex shrink-0 items-center gap-2.5 rounded-lg text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
           >
-            <img src="/logo/svg/gametracker-monogram-white.svg" alt="" aria-hidden="true" className="h-6 w-auto sm:h-7" />
+            <img src="/logo/emerald/new_logo_emerald-256.png" alt="" aria-hidden="true" className="size-9 object-contain sm:size-10" />
           </a>
 
           <nav aria-label={t('Navegación principal')} className="hidden items-center justify-center gap-4 whitespace-nowrap md:col-span-2 md:col-start-1 md:row-start-2 md:flex md:py-0 lg:col-span-1 lg:col-start-2 lg:row-start-1 lg:justify-self-start lg:py-0 xl:gap-7">
