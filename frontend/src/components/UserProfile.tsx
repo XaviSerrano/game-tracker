@@ -508,14 +508,14 @@ return ( <div className="space-y-6 pb-20 selection:bg-accent/30 selection:text-w
         {favoriteSearchLoading && <p className="py-6 text-center text-xs text-slate-400">{t('Buscando juegos...')}</p>}
         {!favoriteSearchLoading && favoriteSearch.trim().length >= 2 && favoriteResults.length === 0 && !favoriteError && <p className="py-6 text-center text-xs text-slate-400">{t('No se encontraron juegos.')}</p>}
         {favoriteResults.length > 0 && (
-          <div className="mt-4 grid max-h-[48vh] grid-cols-2 gap-2 overflow-y-auto pr-1 sm:grid-cols-3">
+          <div className="mt-4 grid max-h-[48vh] grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-3">
             {favoriteResults.map(game => {
               const alreadySelected = favoriteGames.some(favorite => favorite.igdbId === game.igdbId);
               const disabled = alreadySelected || favoriteGames.length >= 4 || favoriteSaving;
               return (
                 <button key={game.igdbId} type="button" disabled={disabled} onClick={() => void addFavoriteGame(game)} className="group flex min-w-0 items-center gap-2 rounded-lg border border-slate-800 bg-[#0b0c0e] p-2 text-left transition hover:border-accent/40 disabled:cursor-default disabled:opacity-50">
                   <img src={game.cover} alt="" referrerPolicy="no-referrer" className="h-14 w-10 shrink-0 rounded object-cover" />
-                  <span className="min-w-0 flex-1 text-xs font-semibold leading-snug text-slate-200 line-clamp-2">{game.name}</span>
+                  <span className="min-w-0 flex-1 text-xs font-semibold leading-snug text-slate-200">{game.name}</span>
                   {alreadySelected ? <Star aria-label={t('Seleccionado')} className="h-4 w-4 shrink-0 fill-accent text-accent" /> : <Plus aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-500 group-hover:text-accent" />}
                 </button>
               );

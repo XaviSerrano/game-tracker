@@ -1,7 +1,7 @@
 import { apiFetch } from '../api.ts';
 import React, { useState, useEffect } from 'react';
 import { CustomList, Game, User } from '../types.ts';
-import { ListPlus, Trash2, Library, CheckSquare, Plus, FileSpreadsheet, Pencil, Save, X } from 'lucide-react';
+import { ListPlus, Trash2, Library, CheckSquare, Plus, FileSpreadsheet, Pencil, Save, X, Search, Check } from 'lucide-react';
 import { useLanguage } from '../i18n.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { GameCard } from './GameCard.tsx';
@@ -34,8 +34,13 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
   const [isCreating, setIsCreating] = useState(false);
   const [newListName, setNewListName] = useState('');
   const [newListDesc, setNewListDesc] = useState('');
-  const [catalogGames, setCatalogGames] = useState<Game[]>([]);
+  const [gameSearch, setGameSearch] = useState('');
+  const [gameSearchResults, setGameSearchResults] = useState<Game[]>([]);
+  const [selectedGames, setSelectedGames] = useState<Game[]>([]);
+  const [searchingGames, setSearchingGames] = useState(false);
+  const [gameSearchError, setGameSearchError] = useState('');
   const [selectedGameIds, setSelectedGameIds] = useState<number[]>([]);
+  const [updatingGameId, setUpdatingGameId] = useState<number | null>(null);
 
   const fetchLists = async () => {
     setLoading(true);
@@ -49,13 +54,6 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
         const data = await res.json();
         setLists(data);
       }
-
-      // Also prefetch catalog games for creation option
-      const gamesRes = await apiFetch('/api/games');
-      if (gamesRes.ok) {
-        const gamesData = await gamesRes.json();
-        setCatalogGames(gamesData);
-      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -66,6 +64,41 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
   useEffect(() => {
     fetchLists();
   }, []);
+
+  useEffect(() => {
+    const query = gameSearch.trim();
+    const canSearchCurrentList = Boolean(selectedList && selectedList.userId === currentUser.id);
+    if ((!isCreating && !canSearchCurrentList) || query.length < 2) {
+      setGameSearchResults([]);
+      setSearchingGames(false);
+      setGameSearchError('');
+      return;
+    }
+
+    const controller = new AbortController();
+    const timeout = window.setTimeout(async () => {
+      setSearchingGames(true);
+      setGameSearchError('');
+      try {
+        const params = new URLSearchParams({ q: query, limit: '24', sort: 'popularity' });
+        const response = await apiFetch(`/api/games/search?${params}`, { signal: controller.signal });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data?.error || 'No se pudo buscar en el catálogo.');
+        setGameSearchResults(Array.isArray(data?.items) ? data.items : []);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setGameSearchResults([]);
+        setGameSearchError(error instanceof Error ? error.message : 'Error al buscar juegos.');
+      } finally {
+        if (!controller.signal.aborted) setSearchingGames(false);
+      }
+    }, 300);
+
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [gameSearch, isCreating, selectedList?.id, selectedList?.userId, currentUser.id]);
 
   const handleCreateList = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,6 +122,8 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
       setNewListName('');
       setNewListDesc('');
       setSelectedGameIds([]);
+      setSelectedGames([]);
+      setGameSearch('');
       setIsCreating(false);
       void fetchLists();
       notice.success(t('Lista personalizada creada.'));
@@ -202,11 +237,46 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
     }
   };
 
-  const toggleSelectGame = (gameId: number) => {
-    if (selectedGameIds.includes(gameId)) {
-      setSelectedGameIds(selectedGameIds.filter(id => id !== gameId));
+  const handleAddGameToList = async (game: Game) => {
+    if (!selectedList || selectedList.userId !== currentUser.id || updatingGameId !== null) return;
+    if (selectedList.games.some(existing => existing.igdbId === game.igdbId)) return;
+
+    setUpdatingGameId(game.igdbId);
+    try {
+      const gameIds = [...selectedList.games.map(existing => existing.igdbId), game.igdbId];
+      const response = await apiFetch(`/api/lists/${selectedList.id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          name: selectedList.name,
+          description: selectedList.description,
+          gameIds
+        })
+      });
+      if (!response.ok) throw new Error('No se pudo añadir el juego.');
+
+      const updatedList = { ...selectedList, games: [...selectedList.games, game] };
+      setSelectedList(updatedList);
+      setLists(previous => previous.map(list => list.id === updatedList.id ? updatedList : list));
+      notice.success(t('Juego añadido a la lista personalizada.'));
+    } catch (error) {
+      console.error(error);
+      notice.error(t(error instanceof Error ? error.message : 'No se pudo añadir el juego.'));
+    } finally {
+      setUpdatingGameId(null);
+    }
+  };
+
+  const toggleSelectGame = (game: Game) => {
+    if (selectedGameIds.includes(game.igdbId)) {
+      setSelectedGameIds(previous => previous.filter(id => id !== game.igdbId));
+      setSelectedGames(previous => previous.filter(selected => selected.igdbId !== game.igdbId));
     } else {
-      setSelectedGameIds([...selectedGameIds, gameId]);
+      setSelectedGameIds(previous => [...previous, game.igdbId]);
+      setSelectedGames(previous => [...previous, game]);
     }
   };
 
@@ -263,24 +333,74 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
 
             <div>
               <p id="list-game-selection" className="block text-xs font-semibold text-slate-400 mb-2">{t('Selecciona juegos')} ({selectedGameIds.length})</p>
-              <div role="group" aria-labelledby="list-game-selection" className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 max-h-56 overflow-y-auto p-2 bg-[#07090e] border border-slate-800 rounded-xl">
-                {catalogGames.map(game => {
-                  const active = selectedGameIds.includes(game.igdbId);
-                  return (
-                    <button
-                      type="button"
-                      key={game.igdbId}
-                      aria-pressed={active}
-                      onClick={() => toggleSelectGame(game.igdbId)}
-                      className={`p-2.5 rounded-xl border text-left transition flex items-center justify-between gap-1.5 cursor-pointer ${active ? 'bg-accent/10 text-accent border-accent/30 font-bold' : 'bg-[#0f121d] border-slate-850 hover:border-slate-700 text-slate-400'}`}
-                    >
-                      <span className="truncate text-[10px]">{game.name}</span>
-                      <span className={`w-3.5 h-3.5 rounded border flex items-center justify-center text-[9px] ${active ? 'bg-accent border-accent text-on-accent' : 'border-slate-850'}`}>
-                        {active && '✓'}
-                      </span>
-                    </button>
-                  );
-                })}
+              <label htmlFor="list-game-search" className="sr-only">{t('Buscar juegos')}</label>
+              <div className="relative">
+                <Search aria-hidden="true" className="pointer-events-none absolute left-3.5 top-3.5 size-4 text-slate-400" />
+                <input
+                  id="list-game-search"
+                  name="list-game-search"
+                  type="search"
+                  autoComplete="off"
+                  value={gameSearch}
+                  onChange={event => setGameSearch(event.target.value)}
+                  placeholder={t('Busca un juego...')}
+                  className="min-h-11 w-full rounded-xl border border-slate-700 bg-[#07090e] pl-10 pr-4 text-sm max-sm:text-base text-white placeholder:text-slate-500 focus:border-accent focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-accent"
+                />
+              </div>
+
+              {selectedGames.length > 0 && (
+                <div className="mt-3">
+                  <p className="mb-2 text-[11px] font-semibold text-slate-300">{t('Juegos seleccionados')}</p>
+                  <div className="flex gap-2 overflow-x-auto pb-1">
+                    {selectedGames.map(game => (
+                      <div key={game.igdbId} className="flex w-48 shrink-0 items-center gap-2 rounded-lg border border-accent/25 bg-accent/[0.06] p-1.5">
+                        <img src={game.cover} alt="" referrerPolicy="no-referrer" className="h-12 w-9 shrink-0 rounded object-cover" />
+                        <span className="min-w-0 flex-1 text-[11px] font-medium leading-snug text-slate-200 line-clamp-2">{game.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => toggleSelectGame(game)}
+                          aria-label={`${t('Quitar')} ${game.name}`}
+                          className="shrink-0 rounded-md p-1.5 text-slate-400 hover:bg-red-500/10 hover:text-red-300 focus-visible:outline-2 focus-visible:outline-accent"
+                        >
+                          <X aria-hidden="true" className="size-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div role="group" aria-labelledby="list-game-selection" aria-live="polite" className="mt-3">
+                {searchingGames ? (
+                  <p className="rounded-lg bg-[#07090e] px-3 py-5 text-center text-xs text-slate-400">{t('Buscando juegos...')}</p>
+                ) : gameSearchError ? (
+                  <p role="alert" className="rounded-lg bg-[#07090e] px-3 py-5 text-center text-xs text-red-300">{t(gameSearchError)}</p>
+                ) : gameSearch.trim().length < 2 ? (
+                  <p className="rounded-lg bg-[#07090e] px-3 py-5 text-center text-xs text-slate-500">{t('Escribe al menos 2 caracteres')}</p>
+                ) : gameSearchResults.length === 0 ? (
+                  <p className="rounded-lg bg-[#07090e] px-3 py-5 text-center text-xs text-slate-400">{t('No se encontraron juegos.')}</p>
+                ) : (
+                  <div className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+                    {gameSearchResults.map(game => {
+                      const active = selectedGameIds.includes(game.igdbId);
+                      return (
+                        <button
+                          type="button"
+                          key={game.igdbId}
+                          aria-pressed={active}
+                          onClick={() => toggleSelectGame(game)}
+                          className={`flex min-w-0 items-center gap-2.5 rounded-lg border p-2 text-left ${active ? 'border-accent/40 bg-accent/[0.08] text-white' : 'border-slate-800 bg-[#0f121d] text-slate-300 hover:border-slate-600'} focus-visible:outline-2 focus-visible:outline-accent`}
+                        >
+                          <img src={game.cover} alt="" referrerPolicy="no-referrer" loading="lazy" className="h-14 w-10 shrink-0 rounded object-cover" />
+                          <span className="min-w-0 flex-1 text-xs font-semibold leading-snug line-clamp-2">{game.name}</span>
+                          <span className={`grid size-5 shrink-0 place-items-center rounded-full ${active ? 'bg-accent text-on-accent' : 'border border-slate-600 text-slate-500'}`}>
+                            {active ? <Check aria-hidden="true" className="size-3.5" /> : <Plus aria-hidden="true" className="size-3" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -391,9 +511,60 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
               {t('Catálogo de esta lista')} ({selectedList.games.length} {t('juegos')})
             </h3>
 
+            {selectedList.userId === currentUser.id && (
+              <div className="space-y-3">
+                <label htmlFor="list-detail-game-search" className="sr-only">{t('Buscar juegos')}</label>
+                <div className="relative">
+                  <Search aria-hidden="true" className="pointer-events-none absolute left-3.5 top-3.5 size-4 text-slate-400" />
+                  <input
+                    id="list-detail-game-search"
+                    name="list-detail-game-search"
+                    type="search"
+                    autoComplete="off"
+                    value={gameSearch}
+                    onChange={event => setGameSearch(event.target.value)}
+                    placeholder={t('Busca un juego...')}
+                    className="min-h-11 w-full rounded-xl border border-slate-700 bg-[#07090e] pl-10 pr-4 text-sm max-sm:text-base text-white placeholder:text-slate-500 focus:border-accent focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-accent"
+                  />
+                </div>
+
+                {searchingGames ? (
+                  <p role="status" className="rounded-lg bg-[#07090e] px-3 py-5 text-center text-xs text-slate-400">{t('Buscando juegos...')}</p>
+                ) : gameSearchError ? (
+                  <p role="alert" className="rounded-lg bg-[#07090e] px-3 py-5 text-center text-xs text-red-300">{t(gameSearchError)}</p>
+                ) : gameSearch.trim().length < 2 ? (
+                  <p className="rounded-lg bg-[#07090e] px-3 py-5 text-center text-xs text-slate-500">{t('Escribe al menos 2 caracteres')}</p>
+                ) : gameSearchResults.length === 0 ? (
+                  <p className="rounded-lg bg-[#07090e] px-3 py-5 text-center text-xs text-slate-400">{t('No se encontraron juegos.')}</p>
+                ) : (
+                  <div className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2" aria-live="polite">
+                    {gameSearchResults.map(game => {
+                      const alreadyInList = selectedList.games.some(existing => existing.igdbId === game.igdbId);
+                      const isAdding = updatingGameId === game.igdbId;
+                      return (
+                        <button
+                          key={game.igdbId}
+                          type="button"
+                          disabled={alreadyInList || updatingGameId !== null}
+                          onClick={() => void handleAddGameToList(game)}
+                          className={`flex min-w-0 items-center gap-2.5 rounded-lg border p-2 text-left disabled:cursor-default disabled:opacity-60 ${alreadyInList ? 'border-accent/40 bg-accent/[0.08] text-white' : 'border-slate-800 bg-[#0f121d] text-slate-300 hover:border-slate-600'} focus-visible:outline-2 focus-visible:outline-accent`}
+                        >
+                          <img src={game.cover} alt="" referrerPolicy="no-referrer" loading="lazy" className="h-14 w-10 shrink-0 rounded object-cover" />
+                          <span className="min-w-0 flex-1 text-xs font-semibold leading-snug line-clamp-2">{game.name}</span>
+                          <span className={`grid size-5 shrink-0 place-items-center rounded-full ${alreadyInList ? 'bg-accent text-on-accent' : 'border border-slate-600 text-slate-500'}`}>
+                            {alreadyInList ? <Check aria-hidden="true" className="size-3.5" /> : isAdding ? <span className="size-2 animate-pulse rounded-full bg-accent" /> : <Plus aria-hidden="true" className="size-3" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             {selectedList.games.length === 0 ? (
               <div className="p-8 bg-slate-900/30 border border-slate-800 rounded-xl text-center text-slate-500">
-                <p className="text-xs">{t('Usa "Detalles de juego" para agregar títulos a esta lista.')}</p>
+                <p className="text-xs">{t('Esta lista todavía no contiene juegos.')}</p>
               </div>
             ) : (
               <div className={`mx-auto grid w-full grid-cols-1 ${useMobileCardLayout ? 'gap-y-3' : 'max-w-[16rem] gap-5 sm:max-w-none sm:grid-cols-2 sm:gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5'}`}>
@@ -497,7 +668,7 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
                       </span>
                     </div>
                     <button
-                      onClick={() => { setIsEditingList(false); setSelectedList(list); }}
+                      onClick={() => { setIsEditingList(false); setGameSearch(''); setSelectedList(list); }}
                       className="text-left group cursor-pointer block"
                     >
                       <h3 className="font-bold text-white group-hover:text-accent transition tracking-tight">

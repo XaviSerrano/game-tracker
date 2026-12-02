@@ -326,6 +326,7 @@ const translations: Record<string, string> = Object.fromEntries([
   ['No se pudieron guardar los cambios de la lista.', 'Could not save the list changes.'] as const,
   ['ej. Mejores RPGs por Turnos, Joyas Ocultas, Indispensables de Switch...', 'e.g. Best Turn-Based RPGs, Hidden Gems, Must-Play Switch Games...'] as const,
   ['Selecciona juegos', 'Select games'] as const,
+  ['Juegos seleccionados', 'Selected games'] as const,
   ['Crear Lista', 'Create List'] as const,
   ['creada por', 'created by'] as const,
   ['Videojuego', 'Video game'] as const,
