@@ -21,6 +21,7 @@ interface StoredUser extends User {
   passwordResetExpiresAt?: string | null;
   googleSub?: string | null;
   steamId?: string | null;
+  psnRefreshTokenEncrypted?: string | null;
 }
 
 interface StatsGameSummary {
@@ -146,7 +147,8 @@ export async function initDb(): Promise<void> {
       "passwordResetTokenHash" TEXT,
       "passwordResetExpiresAt" TEXT,
       "googleSub" TEXT,
-      "steamId" TEXT
+      "steamId" TEXT,
+      "psnRefreshTokenEncrypted" TEXT
     );
 
     CREATE TABLE IF NOT EXISTS games (
@@ -285,6 +287,7 @@ export async function initDb(): Promise<void> {
   await pool.query(`ALTER TABLE games ADD COLUMN IF NOT EXISTS publishers TEXT`);
   await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS "googleSub" TEXT`);
   await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS "steamId" TEXT`);
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS "psnRefreshTokenEncrypted" TEXT`);
   await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_steamId ON users("steamId") WHERE "steamId" IS NOT NULL`);
   await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_googleSub ON users("googleSub") WHERE "googleSub" IS NOT NULL`);
   await pool.query(
@@ -540,7 +543,29 @@ class GameDatabase {
     await this.pool.query(`UPDATE users SET "steamId" = NULL WHERE id = $1`, [userId]);
   }
 
-  async saveSteamImport(userId: string, games: Array<{ gameId: number; hoursPlayed: number }>): Promise<{ played: number; wishlist: number }> {
+  async getPsnConnection(userId: string): Promise<{ refreshTokenEncrypted: string } | null> {
+    const { rows } = await this.pool.query(
+      `SELECT "psnRefreshTokenEncrypted" FROM users WHERE id = $1`, [userId]
+    );
+    const row = rows[0];
+    if (!row?.psnRefreshTokenEncrypted) return null;
+    return { refreshTokenEncrypted: row.psnRefreshTokenEncrypted };
+  }
+
+  async savePsnConnection(userId: string, refreshTokenEncrypted: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE users SET "psnRefreshTokenEncrypted" = $2 WHERE id = $1`,
+      [userId, refreshTokenEncrypted]
+    );
+  }
+
+  async unlinkPsnAccount(userId: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE users SET "psnRefreshTokenEncrypted" = NULL WHERE id = $1`, [userId]
+    );
+  }
+
+  async saveImportedGames(userId: string, games: Array<{ gameId: number; hoursPlayed: number; played?: boolean }>): Promise<{ played: number; wishlist: number }> {
     const client = await this.pool.connect();
     let played = 0;
     let wishlist = 0;
@@ -548,7 +573,7 @@ class GameDatabase {
     try {
       await client.query('BEGIN');
       for (const game of games) {
-        const hasPlayed = game.hoursPlayed > 0;
+        const hasPlayed = game.played ?? game.hoursPlayed > 0;
         const { rows } = await client.query(
           `INSERT INTO "userGames" ("userId", "gameId", status, "isInWishlist", "hoursPlayed", "updatedAt", "addedAt")
            VALUES ($1, $2, $3, $4, $5, $6, $6)

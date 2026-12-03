@@ -51,6 +51,7 @@ Configure these values in the Render service environment:
 | `IGDB_CLIENT_ID` | Yes | Twitch Developer application client ID |
 | `IGDB_CLIENT_SECRET` | Yes | Keep private; backend only |
 | `STEAM_WEB_API_KEY` | For Steam library imports | Steam Web API key; keep private and configure only on the backend. |
+| `PSN_TOKEN_ENCRYPTION_KEY` | For PlayStation sync | 32 random bytes encoded as 64 hex characters; encrypts PSN refresh tokens stored in PostgreSQL. Keep this secret stable; changing it requires users to reconnect PlayStation. |
 | `GOOGLE_CLIENT_ID` | For Google sign-in | Public OAuth web client ID; must match the frontend client ID |
 | `PUBLIC_APP_URL` | Yes | Public frontend URL used in password-reset links. Required in production; local development defaults to `http://localhost:3000`. |
 | `ROADMAP_MODERATOR_USER_IDS` | No | Comma-separated IDs of existing accounts allowed to moderate roadmap suggestions. Usernames do not grant privileges. |
@@ -62,6 +63,11 @@ Configure these values in the Render service environment:
 | `SMTP_FROM` | No | Sender; defaults to a local placeholder |
 | `PORT` | No | Assigned by Render |
 | `NODE_ENV` | No | Render sets production mode in `render.yaml` |
+
+Generate a `PSN_TOKEN_ENCRYPTION_KEY` with Node.js using
+`node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`.
+Store the same value in `backend/.env` for local work or in Render's backend
+environment for production. Do not commit the value or share it with users.
 
 Express calls `initDb()` before listening. Schema setup and column additions
 must remain idempotent. Connect the Render service to its managed PostgreSQL

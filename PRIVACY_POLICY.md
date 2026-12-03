@@ -20,6 +20,8 @@ La aplicación necesita conexión a Internet para comunicarse con nuestros servi
 
 Si conectas Steam, guardamos el identificador de tu cuenta de Steam y los juegos y horas jugadas que importas a tu biblioteca de GameTracker. La conexión utiliza Steam OpenID; GameTracker no recibe ni almacena tu contraseña de Steam. Para importar la biblioteca, Steam debe permitir que sus detalles de juegos sean consultados.
 
+Si conectas PlayStation, debes proporcionar un token NPSSO temporal de tu propia sesión. GameTracker lo usa únicamente para obtener tokens de acceso de PSN y no lo conserva. Guardamos el token de renovación cifrado para permitir futuras sincronizaciones y los juegos y horas que importes. La integración usa endpoints no oficiales de PlayStation y su disponibilidad puede cambiar.
+
 ## Finalidades y base del tratamiento
 
 Usamos estos datos para crear y gestionar cuentas, autenticar sesiones, prestar las funciones de biblioteca y comunidad, mostrar perfiles y contenido compartido, enviar mensajes de recuperación de contraseña cuando se solicitan, mantener la seguridad y operar y mejorar el servicio. El tratamiento de los datos necesarios para la cuenta y sus funciones se basa en la prestación del servicio solicitado; la seguridad y prevención de abusos, en nuestro interés legítimo; y las obligaciones legales, cuando resulten aplicables.
@@ -33,6 +35,7 @@ Para prestar el servicio, algunos datos pueden ser procesados por proveedores qu
 - **Render** aloja el servicio de backend y **PostgreSQL** almacena la información de cuentas y actividad. El proveedor concreto del alojamiento de la base de datos depende de la configuración de despliegue.
 - **IGDB, un servicio de Twitch**, proporciona datos de catálogo de videojuegos. Las búsquedas y consultas de catálogo pueden transmitir a IGDB/Twitch los términos o identificadores del juego solicitados y datos técnicos de conexión.
 - **Valve/Steam** procesa la autenticación Steam OpenID y las solicitudes del backend para consultar la biblioteca asociada al SteamID conectado.
+- **Sony Interactive Entertainment/PlayStation Network** recibe el NPSSO y las solicitudes de autenticación y biblioteca cuando conectas y sincronizas PlayStation.
 - **Google Translate** puede recibir el texto de las descripciones de juegos que se solicita traducir y el idioma de destino.
 - El proveedor de correo configurado por GameTracker puede tratar tu dirección de correo y el mensaje de recuperación cuando solicitas restablecer la contraseña.
 - **Vercel Analytics** se carga en la versión web para obtener métricas de uso del sitio. No forma parte de la aplicación Android nativa.
@@ -44,6 +47,8 @@ Estos proveedores pueden tratar datos técnicos como la dirección IP al recibir
 Conservamos los datos de la cuenta mientras permanezca activa. Puedes eliminar tu cuenta desde el perfil de la aplicación. Al hacerlo, se elimina la cuenta y, mediante las relaciones de la base de datos, los datos asociados a biblioteca, perfil, reseñas, listas, seguimientos, sesiones y actividad. Los registros de seguridad pueden conservarse sin asociar a la cuenta (el identificador de usuario se desvincula); la duración de esos registros depende de la configuración operativa y de las copias de seguridad de los proveedores.
 
 Puedes desconectar Steam desde tu perfil. Esto elimina el vínculo con Steam; los juegos ya importados permanecen en tu biblioteca de GameTracker hasta que los elimines o borres tu cuenta.
+
+Puedes desconectar PlayStation desde tu perfil. Esto elimina el token de renovación guardado; los juegos ya importados permanecen en tu biblioteca hasta que los elimines o borres tu cuenta.
 
 También puedes solicitar ayuda o eliminación mediante el canal de contacto indicado arriba si no puedes acceder a la aplicación. Algunas copias de seguridad o registros técnicos pueden permanecer durante el ciclo normal de retención del proveedor antes de su eliminación.
 

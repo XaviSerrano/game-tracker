@@ -5,8 +5,9 @@ import nodemailer from 'nodemailer';
 import { OAuth2Client, type TokenPayload } from 'google-auth-library';
 import { db, initDb } from './db.ts';
 import { IgdbService } from './services/igdb.ts';
+import { connectPlayStation, decryptPsnRefreshToken, encryptPsnRefreshToken, fetchPlayStationLibrary, isPsnEncryptionConfigured, PlayStationSyncError } from './services/playstation.ts';
 import { translateText } from './services/translate.ts';
-import type { Activity, ActivityType, User, UserGame, CustomList, Review, GameStatus, RoadmapSuggestionStatus } from '../../shared/types.ts';
+import type { Activity, ActivityType, User, UserGame, CustomList, Review, Game, GameStatus, RoadmapSuggestionStatus } from '../../shared/types.ts';
 
 const app = express();
 const googleAuthClient = new OAuth2Client();
@@ -280,6 +281,14 @@ const deleteAccountRateLimit = createRateLimiter(
   5,
   15 * 60 * 1000,
   (req) => `${getRequestIp(req)}:${(req as AuthenticatedRequest).currUser?.id || ''}`
+);
+const playStationConnectRateLimit = createRateLimiter(
+  'playstation_connect', 5, 60 * 60 * 1000,
+  (req) => (req as AuthenticatedRequest).currUser?.id || getRequestIp(req)
+);
+const playStationImportRateLimit = createRateLimiter(
+  'playstation_import', 12, 15 * 60 * 1000,
+  (req) => (req as AuthenticatedRequest).currUser?.id || getRequestIp(req)
 );
 const roadmapSuggestionRateLimit = createRateLimiter(
   'roadmap_suggestion',
@@ -751,11 +760,130 @@ app.post('/api/steam/import', authenticate, async (req: AuthenticatedRequest, re
       if (!catalogGame) return [];
       return [{ gameId: catalogGame.igdbId, hoursPlayed: Math.round(Math.max(0, Number(game.playtime_forever) || 0) / 60 * 10) / 10 }];
     });
-    const counts = await db.saveSteamImport(req.currUser!.id, importRows);
+    const counts = await db.saveImportedGames(req.currUser!.id, importRows);
     res.json({ ...counts, imported: importRows.length, unmatched: steamGames.length - importRows.length });
   } catch (error) {
     console.error('Steam library import failed:', error);
     res.status(502).json({ error: 'No se pudo importar la biblioteca de Steam. Inténtalo de nuevo.' });
+  }
+});
+
+app.get('/api/playstation/status', authenticate, async (req: AuthenticatedRequest, res) => {
+  const connection = await db.getPsnConnection(req.currUser!.id);
+  res.json({ connected: Boolean(connection), configured: isPsnEncryptionConfigured() });
+});
+
+app.post('/api/playstation/connect', authenticate, playStationConnectRateLimit, async (req: AuthenticatedRequest, res) => {
+  if (!isPsnEncryptionConfigured()) {
+    return res.status(503).json({ error: 'La conexión de PlayStation no está configurada en el servidor.' });
+  }
+  const npsso = typeof req.body?.npsso === 'string' ? req.body.npsso.trim() : '';
+  if (npsso.length < 40 || npsso.length > 256 || /\s/.test(npsso)) {
+    return res.status(400).json({ error: 'El token NPSSO no parece válido.' });
+  }
+  try {
+    const connection = await connectPlayStation(npsso);
+    await db.savePsnConnection(req.currUser!.id, connection.refreshTokenEncrypted);
+    res.json({ connected: true });
+  } catch {
+    res.status(400).json({ error: 'No se pudo validar el token de PlayStation. Obtén un NPSSO nuevo e inténtalo otra vez.' });
+  }
+});
+
+app.delete('/api/playstation/connect', authenticate, async (req: AuthenticatedRequest, res) => {
+  await db.unlinkPsnAccount(req.currUser!.id);
+  res.json({ connected: false });
+});
+
+const normalizePsnTitle = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const playStationDurationHours = (duration: string) => {
+  const match = /^PT(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?$/i.exec(duration);
+  if (!match) return 0;
+  const hours = Number(match[1] || 0) + Number(match[2] || 0) / 60 + Number(match[3] || 0) / 3600;
+  return Math.round(hours * 10) / 10;
+};
+
+app.post('/api/playstation/import', authenticate, playStationImportRateLimit, async (req: AuthenticatedRequest, res) => {
+  if (!isPsnEncryptionConfigured()) return res.status(503).json({ error: 'La conexión de PlayStation no está configurada en el servidor.' });
+  const connection = await db.getPsnConnection(req.currUser!.id);
+  if (!connection) return res.status(409).json({ error: 'Conecta primero tu cuenta de PlayStation.' });
+
+  try {
+    const refreshToken = decryptPsnRefreshToken(connection.refreshTokenEncrypted);
+    const library = await fetchPlayStationLibrary(refreshToken, async rotatedToken => {
+      await db.savePsnConnection(req.currUser!.id, encryptPsnRefreshToken(rotatedToken));
+    });
+
+    const playedById = new Map(library.played.map(title => [title.titleId, title]));
+    const playedByName = new Map(library.played.map(title => [normalizePsnTitle(title.name), title]));
+    const allTitles = new Map<string, { name: string; purchased?: (typeof library.purchased)[number]; played?: (typeof library.played)[number] }>();
+    for (const item of library.purchased) {
+      const key = normalizePsnTitle(item.name);
+      if (key) allTitles.set(key, { name: item.name, purchased: item, played: playedById.get(item.titleId) ?? playedByName.get(key) });
+    }
+    for (const item of library.played) {
+      const key = normalizePsnTitle(item.name);
+      if (!key) continue;
+      const existing = allTitles.get(key);
+      allTitles.set(key, { name: item.name, purchased: existing?.purchased, played: item });
+    }
+
+    const gamesByName = new Map<string, Game>();
+    const productTitles = [...allTitles.entries()].flatMap(([key, title]) => title.purchased?.productId
+      ? [{ key, productId: title.purchased.productId }]
+      : []);
+    let productLookupFailed = false;
+    if (productTitles.length) {
+      try {
+        for (const [key, game] of await IgdbService.getPlayStationGamesByProducts(productTitles)) gamesByName.set(key, game);
+      } catch {
+        productLookupFailed = true;
+      }
+    }
+    const titlesNeedingNameLookup = [...allTitles.entries()].filter(([key]) => !gamesByName.has(key));
+    let nameLookupFailed = false;
+    if (titlesNeedingNameLookup.length) {
+      try {
+        const nameMatches = await IgdbService.getGamesByNames(titlesNeedingNameLookup.map(([, title]) => title.name));
+        for (const [key, title] of titlesNeedingNameLookup) {
+          const game = nameMatches.get(normalizePsnTitle(title.name));
+          if (game) gamesByName.set(key, game);
+        }
+      } catch {
+        nameLookupFailed = true;
+      }
+    }
+    if (productLookupFailed && nameLookupFailed && gamesByName.size === 0) {
+      throw new PlayStationSyncError('catalog_unavailable');
+    }
+    const importedByGame = new Map<number, { gameId: number; hoursPlayed: number; played: boolean }>();
+    for (const [key, title] of allTitles) {
+      const game = gamesByName.get(key);
+      if (!game) continue;
+      const playData = title.played ?? playedById.get(title.purchased?.titleId ?? '');
+      const row = { gameId: game.igdbId, hoursPlayed: playData ? playStationDurationHours(playData.playDuration) : 0, played: Boolean(playData) };
+      const previous = importedByGame.get(game.igdbId);
+      if (!previous || (row.played && !previous.played) || (row.played === previous.played && row.hoursPlayed > previous.hoursPlayed)) {
+        importedByGame.set(game.igdbId, row);
+      }
+    }
+    const importRows = [...importedByGame.values()];
+    const counts = await db.saveImportedGames(req.currUser!.id, importRows);
+    const warning = [
+      ...(library.warnings.includes('purchased_unavailable') ? ['No se pudo consultar la lista de compras de PSN.'] : []),
+      ...(library.warnings.includes('played_unavailable') ? ['No se pudo consultar la lista de juegos jugados de PSN; las compras sin datos de juego se han añadido a wishlist.'] : [])
+    ].join(' ') || undefined;
+    res.json({ ...counts, imported: importRows.length, unmatched: allTitles.size - [...allTitles.keys()].filter(name => gamesByName.has(name)).length, warning });
+  } catch (error) {
+    if (error instanceof PlayStationSyncError) {
+      const errors = {
+        reauth_required: 'La sesión de PlayStation ha caducado o Sony la rechazó. Vuelve a conectar tu cuenta e inténtalo de nuevo.',
+        library_unavailable: 'PlayStation no ha permitido consultar tu biblioteca. Comprueba que los detalles de tus juegos sean públicos e inténtalo más tarde.',
+        catalog_unavailable: 'PlayStation respondió, pero el catálogo de juegos no está disponible ahora. Inténtalo de nuevo más tarde.'
+      } as const;
+      return res.status(502).json({ error: errors[error.code] });
+    }
+    res.status(502).json({ error: 'No se pudo guardar la sincronización de PlayStation. Inténtalo de nuevo.' });
   }
 });
 

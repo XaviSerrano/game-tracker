@@ -31,6 +31,10 @@ origin directly.
 | GET | `/api/steam/callback` | Verify Steam OpenID and link the returned Steam account | No (signed state) |
 | POST | `/api/steam/import` | Import owned Steam games, playtime and wishlist entries | Yes |
 | DELETE | `/api/steam/connect` | Disconnect the linked Steam account | Yes |
+| GET | `/api/playstation/status` | Check whether the current user has connected PlayStation | Yes |
+| POST | `/api/playstation/connect` | Exchange a supplied NPSSO for an encrypted PSN refresh token | Yes |
+| POST | `/api/playstation/import` | Import PS4/PS5 purchases, played games and playtime | Yes |
+| DELETE | `/api/playstation/connect` | Disconnect the linked PlayStation account | Yes |
 | GET | `/api/auth/methods` | Return the current user's available sign-in methods | Yes |
 | GET | `/api/users?search=...` | Search public usernames | No |
 | GET | `/api/users/:id` | Read a public profile and follow counts | No |

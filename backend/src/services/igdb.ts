@@ -553,6 +553,134 @@ async function getTwitchToken(): Promise<string> {
 // ==================================================
 
 export class IgdbService {
+  static async getGamesByNames(names: string[]): Promise<Map<string, Game>> {
+    const normalizeTitle = (value: string) => normalizeSearchText(value).toLowerCase().replace(/[^a-z0-9]/g, '');
+    const titleVariants = (value: string) => {
+      const variants = new Set([value.trim()]);
+      let simplified = value.trim();
+      const suffix = /(?:\s*[-:–—]?\s*(?:\(\s*(?:ps4|ps5|ps4\s*&\s*ps5|playstation\s*[45])\s*\)|\[\s*(?:ps4|ps5|ps4\s*&\s*ps5|playstation\s*[45])\s*\]|ps4|ps5|playstation\s*[45]|deluxe(?:\s+edition)?|ultimate(?:\s+edition)?|gold(?:\s+edition)?|complete(?:\s+edition)?|definitive(?:\s+edition)?|special\s+edition|premium\s+edition|collector'?s\s+edition|cross[- ]gen(?:\s+bundle)?|bundle|edition))\s*$/i;
+      while (suffix.test(simplified)) {
+        simplified = simplified.replace(suffix, '').trim();
+        if (simplified) variants.add(simplified);
+      }
+      return [...variants].map(normalizeTitle).filter(Boolean);
+    };
+    const similarity = (left: string, right: string) => {
+      if (left === right) return 1;
+      if (!left || !right) return 0;
+      let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+      for (let row = 1; row <= left.length; row += 1) {
+        const current = [row];
+        for (let column = 1; column <= right.length; column += 1) {
+          current[column] = Math.min(
+            current[column - 1] + 1,
+            previous[column] + 1,
+            previous[column - 1] + (left[row - 1] === right[column - 1] ? 0 : 1)
+          );
+        }
+        previous = current;
+      }
+      return 1 - previous[right.length] / Math.max(left.length, right.length);
+    };
+    const uniqueNames = [...new Set(names.map(name => name.trim()).filter(Boolean))];
+    const result = new Map<string, Game>();
+    const token = await getTwitchToken();
+    const { clientId } = getIgdbCredentials();
+
+    for (let offset = 0; offset < uniqueNames.length; offset += 10) {
+      const batch = uniqueNames.slice(offset, offset + 10);
+      const queries = batch.map((name, index) =>
+        `query games "PsnTitle${index}" { search "${escapeIgdbString(name)}"; fields id,name,slug,summary,cover.url,genres.name,platforms.name,first_release_date,total_rating,total_rating_count,screenshots.url; limit 10; };`
+      ).join('\n');
+      const response = await fetchIgdb('https://api.igdb.com/v4/multiquery', {
+        method: 'POST',
+        headers: { 'Client-ID': clientId, 'Authorization': `Bearer ${token}`, 'Content-Type': 'text/plain' },
+        body: queries
+      });
+      if (!response.ok) throw new Error(`IGDB PlayStation title lookup failed (${response.status}).`);
+      const results = await response.json() as Array<{ name?: string; result?: any[] }>;
+      for (const [index, title] of batch.entries()) {
+        const query = results.find(item => item.name === `PsnTitle${index}`);
+        const normalizedTitle = normalizeTitle(title);
+        const candidates = (query?.result ?? []).filter(item => typeof item?.name === 'string');
+        const sourceVariants = titleVariants(title);
+        const ranked = candidates.map(item => {
+          const candidateVariants = titleVariants(item.name);
+          const score = Math.max(...sourceVariants.flatMap(source => candidateVariants.map(candidate => similarity(source, candidate))));
+          return { item, score };
+        }).sort((a, b) => b.score - a.score || Number(b.item.total_rating ?? 0) - Number(a.item.total_rating ?? 0));
+        const best = ranked[0];
+        const second = ranked[1];
+        // Avoid linking short or ambiguous names to a superficially similar game.
+        if (!best || (best.score < 0.84 && !(best.score >= 0.78 && best.score - (second?.score ?? 0) >= 0.08 && normalizedTitle.length >= 12))) continue;
+        const game = mapIgdbGame(best.item);
+        result.set(normalizedTitle, game);
+        await db.createGame(game);
+        cacheSet(`game:${game.igdbId}`, game);
+      }
+    }
+
+    // The multiquery endpoint can return no search candidates for localized or
+    // store-formatted PSN titles. Fall back to the same catalog search used by
+    // the app, then apply the same conservative title comparison.
+    for (const title of uniqueNames) {
+      const normalizedTitle = normalizeTitle(title);
+      if (result.has(normalizedTitle)) continue;
+      const candidates = await this.searchGames(title, 20);
+      const sourceVariants = titleVariants(title);
+      const ranked = candidates.map(game => {
+        const candidateVariants = titleVariants(game.name);
+        const score = Math.max(...sourceVariants.flatMap(source => candidateVariants.map(candidate => similarity(source, candidate))));
+        return { game, score };
+      }).sort((a, b) => b.score - a.score || (b.game.rating ?? 0) - (a.game.rating ?? 0));
+      const best = ranked[0];
+      const second = ranked[1];
+      if (best && (best.score >= 0.84 || (best.score >= 0.78 && best.score - (second?.score ?? 0) >= 0.08 && normalizedTitle.length >= 12))) {
+        result.set(normalizedTitle, best.game);
+      }
+    }
+    return result;
+  }
+
+  static async getPlayStationGamesByProducts(products: Array<{ key: string; productId: string }>): Promise<Map<string, Game>> {
+    const result = new Map<string, Game>();
+    const uniqueProducts = [...new Map(products.filter(item => item.key && item.productId).map(item => [item.productId, item])).values()];
+    if (!uniqueProducts.length) return result;
+
+    const token = await getTwitchToken();
+    const { clientId } = getIgdbCredentials();
+    const externalResponse = await fetchIgdb('https://api.igdb.com/v4/external_games', {
+      method: 'POST',
+      headers: { 'Client-ID': clientId, 'Authorization': `Bearer ${token}`, 'Content-Type': 'text/plain' },
+      body: `fields uid,game,external_game_source; where external_game_source = 36 & uid = (${uniqueProducts.map(item => `"${escapeIgdbString(item.productId)}"`).join(',')}); limit 500;`
+    });
+    if (!externalResponse.ok) throw new Error(`IGDB PlayStation product lookup failed (${externalResponse.status}).`);
+    const mappings = await externalResponse.json() as Array<{ uid?: string; game?: number }>;
+    const gameIds = [...new Set(mappings.map(item => item.game).filter((id): id is number => Number.isSafeInteger(id)))];
+    if (!gameIds.length) return result;
+
+    const gamesResponse = await fetchIgdb('https://api.igdb.com/v4/games', {
+      method: 'POST',
+      headers: { 'Client-ID': clientId, 'Authorization': `Bearer ${token}`, 'Content-Type': 'text/plain' },
+      body: `fields id,name,slug,summary,cover.url,genres.name,platforms.name,first_release_date,total_rating,total_rating_count,screenshots.url; where id = (${gameIds.join(',')}); limit 500;`
+    });
+    if (!gamesResponse.ok) throw new Error(`IGDB PlayStation game lookup failed (${gamesResponse.status}).`);
+    const gameById = new Map<number, Game>();
+    for (const item of await gamesResponse.json() as any[]) {
+      const game = mapIgdbGame(item);
+      gameById.set(game.igdbId, game);
+      await db.createGame(game);
+      cacheSet(`game:${game.igdbId}`, game);
+    }
+    const keyByProductId = new Map(uniqueProducts.map(item => [item.productId, item.key]));
+    for (const mapping of mappings) {
+      const key = mapping.uid ? keyByProductId.get(mapping.uid) : undefined;
+      const game = typeof mapping.game === 'number' ? gameById.get(mapping.game) : undefined;
+      if (key && game) result.set(key, game);
+    }
+    return result;
+  }
+
   static async getSteamGames(appIds: number[]): Promise<Map<number, Game>> {
     const result = new Map<number, Game>();
     const uniqueIds = [...new Set(appIds.filter(id => Number.isSafeInteger(id) && id > 0))];

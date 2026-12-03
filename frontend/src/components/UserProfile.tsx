@@ -1,6 +1,7 @@
 import { apiFetch } from '../api.ts';
 import React, { useState, useEffect } from 'react';
 import { User, Review, Game, CustomList } from '../types.ts';
+import { siPlaystation, siSteam } from 'simple-icons';
 import { Trophy, Swords, PenSquare, Users, Star, X, Search, UserCheck, UserPlus, UserX, Plus, Trash2, RefreshCw, Link2, Unlink, CircleHelp } from 'lucide-react';
 import { useLanguage } from '../i18n.tsx';
 import { Dialog } from './Dialog.tsx';
@@ -82,6 +83,12 @@ export const UserProfile: React.FC<UserProfileProps> = ({
   const [steamBusy, setSteamBusy] = useState(false);
   const [steamResult, setSteamResult] = useState('');
   const [steamHelpOpen, setSteamHelpOpen] = useState(false);
+  const [playStationConnected, setPlayStationConnected] = useState(false);
+  const [playStationConfigured, setPlayStationConfigured] = useState(false);
+  const [playStationBusy, setPlayStationBusy] = useState(false);
+  const [playStationNpsso, setPlayStationNpsso] = useState('');
+  const [playStationDialogOpen, setPlayStationDialogOpen] = useState(false);
+  const [playStationResult, setPlayStationResult] = useState('');
 
   useEffect(() => {
     if (!deleteOpen) return;
@@ -205,10 +212,21 @@ useEffect(() => {
     url.searchParams.delete('steam');
     window.history.replaceState({}, '', url);
   }
-  apiFetch('/api/steam/status', { headers: { Authorization: `Bearer ${token}` } })
-    .then(async response => response.ok ? response.json() : { linked: false, configured: false })
-    .then(data => { if (active) { setSteamLinked(Boolean(data.linked)); setSteamConfigured(Boolean(data.configured)); } })
-    .catch(() => { if (active) { setSteamLinked(false); setSteamConfigured(false); } });
+  Promise.allSettled([
+    apiFetch('/api/steam/status', { headers: { Authorization: `Bearer ${token}` } }),
+    apiFetch('/api/playstation/status', { headers: { Authorization: `Bearer ${token}` } })
+  ]).then(async ([steamResult, psnResult]) => {
+    const steam = steamResult.status === 'fulfilled' && steamResult.value.ok ? await steamResult.value.json() : { linked: false, configured: false };
+    const psn = psnResult.status === 'fulfilled' && psnResult.value.ok ? await psnResult.value.json() : { connected: false, configured: false };
+    if (active) {
+      setSteamLinked(Boolean(steam.linked));
+      setSteamConfigured(Boolean(steam.configured));
+      setPlayStationConnected(Boolean(psn.connected));
+      setPlayStationConfigured(Boolean(psn.configured));
+    }
+  }).catch(() => {
+    if (active) { setSteamLinked(false); setSteamConfigured(false); setPlayStationConnected(false); setPlayStationConfigured(false); }
+  });
   return () => { active = false; };
 }, [isOwnProfile, token]);
 
@@ -259,6 +277,69 @@ const disconnectSteam = async () => {
     notice.error(t(error instanceof Error ? error.message : 'No se pudo desconectar Steam.'));
   } finally {
     setSteamBusy(false);
+  }
+};
+
+const connectPlayStationAccount = async (event: React.FormEvent) => {
+  event.preventDefault();
+  setPlayStationBusy(true);
+  try {
+    const response = await apiFetch('/api/playstation/connect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ npsso: playStationNpsso })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'No se pudo conectar PlayStation.');
+    setPlayStationConnected(true);
+    setPlayStationNpsso('');
+    setPlayStationDialogOpen(false);
+    notice.success(t('Cuenta de PlayStation conectada.'));
+  } catch (error) {
+    notice.error(t(error instanceof Error ? error.message : 'No se pudo conectar PlayStation.'));
+  } finally {
+    setPlayStationBusy(false);
+  }
+};
+
+const importPlayStationLibrary = async () => {
+  setPlayStationBusy(true);
+  try {
+    const response = await apiFetch('/api/playstation/import', {
+      method: 'POST', headers: { Authorization: `Bearer ${token}` }
+    });
+    const data = await response.json();
+    if (response.status === 429) {
+      const retryAfterSeconds = Number(response.headers.get('Retry-After'));
+      const minutes = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0 ? Math.ceil(retryAfterSeconds / 60) : 15;
+      throw new Error(t('Demasiados intentos. Vuelve a probar en {minutes} min.').replace('{minutes}', String(minutes)));
+    }
+    if (!response.ok) throw new Error(data.error || 'No se pudo sincronizar la biblioteca de PlayStation.');
+    setPlayStationResult(t('Importados: {imported} · Jugados: {played} · Wishlist: {wishlist} · Sin coincidencia: {unmatched}')
+      .replace('{imported}', String(data.imported)).replace('{played}', String(data.played))
+      .replace('{wishlist}', String(data.wishlist)).replace('{unmatched}', String(data.unmatched))
+      + (typeof data.warning === 'string' ? ` · ${t(data.warning)}` : ''));
+    await fetchProfileData();
+    notice.success(t('Biblioteca de PlayStation sincronizada.'));
+  } catch (error) {
+    notice.error(t(error instanceof Error ? error.message : 'No se pudo sincronizar la biblioteca de PlayStation.'));
+  } finally {
+    setPlayStationBusy(false);
+  }
+};
+
+const disconnectPlayStation = async () => {
+  setPlayStationBusy(true);
+  try {
+    const response = await apiFetch('/api/playstation/connect', { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+    if (!response.ok) throw new Error('No se pudo desconectar PlayStation.');
+    setPlayStationConnected(false);
+    setPlayStationResult('');
+    notice.success(t('Cuenta de PlayStation desconectada.'));
+  } catch (error) {
+    notice.error(t(error instanceof Error ? error.message : 'No se pudo desconectar PlayStation.'));
+  } finally {
+    setPlayStationBusy(false);
   }
 };
 
@@ -1097,11 +1178,45 @@ return ( <div className="space-y-6 pb-20 selection:bg-accent/30 selection:text-w
     </Dialog>
   )}
 
+  {playStationDialogOpen && (
+    <Dialog label={t('Conectar PlayStation')} onClose={() => { if (!playStationBusy) { setPlayStationDialogOpen(false); setPlayStationNpsso(''); } }}>
+      <form onSubmit={connectPlayStationAccount} className="w-full max-w-lg rounded-2xl border border-slate-800 bg-[#0f121d] p-5 text-left sm:p-6">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-accent">{t('Sincronización no oficial')}</p>
+            <h2 className="mt-1 text-xl font-bold text-white">{t('Conectar PlayStation')}</h2>
+          </div>
+          <button type="button" disabled={playStationBusy} onClick={() => { setPlayStationDialogOpen(false); setPlayStationNpsso(''); }} aria-label={t('Cerrar')} className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-800 hover:text-white disabled:opacity-50"><X aria-hidden="true" className="size-4" /></button>
+        </div>
+        <ol className="mt-4 space-y-3 text-sm text-slate-200">
+          <li className="flex gap-3"><span className="grid size-6 shrink-0 place-items-center rounded-full bg-accent/15 text-xs font-bold text-accent">1</span><span>{t('Inicia sesión con tu cuenta en PlayStation.com en el mismo navegador:')} <a href="https://www.playstation.com/" target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2">{t('Abrir PlayStation.com')}</a></span></li>
+          <li className="flex gap-3"><span className="grid size-6 shrink-0 place-items-center rounded-full bg-accent/15 text-xs font-bold text-accent">2</span><span>{t('Abre este enlace en esa misma sesión y copia solo el valor npsso que aparece en el JSON:')} <a href="https://ca.account.sony.com/api/v1/ssocookie" target="_blank" rel="noreferrer" className="break-all text-accent underline underline-offset-2">ca.account.sony.com/api/v1/ssocookie</a></span></li>
+          <li className="flex gap-3"><span className="grid size-6 shrink-0 place-items-center rounded-full bg-accent/15 text-xs font-bold text-accent">3</span><span>{t('Vuelve aquí, pega el token y pulsa Conectar.')}</span></li>
+        </ol>
+        <p className="mt-3 rounded-lg border border-slate-700 bg-[#090b11] px-3 py-2 text-xs leading-relaxed text-slate-400">{t('Si el enlace de NPSSO muestra invalid_grant, vuelve a PlayStation.com, inicia sesión en este mismo navegador y abre el enlace otra vez.')}</p>
+        <p className="mt-4 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] p-3 text-xs leading-relaxed text-amber-100">{t('El NPSSO da acceso a tu cuenta como una contraseña. GameTracker lo intercambia en el servidor y no lo guarda; el token de renovación se almacena cifrado. Esta conexión usa una API no oficial de PlayStation y puede dejar de funcionar si Sony la cambia.')}</p>
+        <label htmlFor="playstation-npsso" className="mt-4 block text-xs font-semibold text-slate-300">{t('Token NPSSO')}</label>
+        <input id="playstation-npsso" type="password" autoComplete="off" required maxLength={256} value={playStationNpsso} onChange={event => setPlayStationNpsso(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-lg border border-slate-700 bg-[#07090e] px-3 text-sm text-white outline-none focus:border-accent" />
+        {!playStationConfigured && <p role="status" className="mt-2 text-xs text-amber-300">{t('La conexión de PlayStation aún no está configurada en el servidor.')}</p>}
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <button type="button" disabled={playStationBusy} onClick={() => { setPlayStationDialogOpen(false); setPlayStationNpsso(''); }} className="min-h-11 rounded-lg border border-slate-700 px-4 text-sm font-semibold text-slate-300">{t('Cancelar')}</button>
+          <button type="submit" disabled={playStationBusy || !playStationConfigured || !playStationNpsso.trim()} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-bold text-on-accent transition hover:bg-accent-hover disabled:opacity-50">{playStationBusy ? t('Conectando...') : t('Conectar')}</button>
+        </div>
+      </form>
+    </Dialog>
+  )}
+
   {isOwnProfile && (
-    <section aria-labelledby="steam-library-heading" className="rounded-2xl border border-slate-800 bg-[#0f121d] p-5 sm:p-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <section aria-labelledby="platform-connections-heading" className="space-y-4">
+    <div>
+      <h2 id="platform-connections-heading" className="text-xl font-bold tracking-tight text-white">{t('Conecta tus plataformas')}</h2>
+      <p className="mt-1 text-xs text-slate-400">{t('Vincula tus perfiles para sincronizar tus bibliotecas de juegos.')}</p>
+    </div>
+    <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-3">
+    <section aria-labelledby="steam-library-heading" className="flex h-full flex-col rounded-2xl border border-slate-800 bg-[#0f121d] p-5 sm:p-6">
+      <div className="flex flex-1 flex-col gap-4">
         <div className="flex items-start gap-3">
-          <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-slate-700 bg-[#07090e] text-slate-200"><Link2 aria-hidden="true" className="size-4" /></span>
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-slate-700 bg-[#07090e] text-slate-200"><svg viewBox="0 0 24 24" aria-hidden="true" className="size-5"><path fill="currentColor" d={siSteam.path} /></svg></span>
           <div>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <h2 id="steam-library-heading" className="text-base font-bold text-white">{t('Biblioteca de Steam')}</h2>
@@ -1111,7 +1226,7 @@ return ( <div className="space-y-6 pb-20 selection:bg-accent/30 selection:text-w
             <p role="status" className={`mt-2 text-xs font-semibold ${steamLinked ? 'text-emerald-300' : 'text-slate-500'}`}>{t(steamLinked ? 'Steam conectado' : 'Steam no conectado')}</p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2 sm:justify-end">
+        <div className="flex flex-wrap gap-2">
           {!steamLinked ? (
             <button type="button" disabled={steamBusy} onClick={() => void startSteamConnect()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-xs font-bold text-on-accent transition hover:bg-accent-hover disabled:opacity-50">
               <Link2 aria-hidden="true" className="size-3.5" />{t(steamBusy ? 'Conectando...' : 'Conectar Steam')}
@@ -1129,6 +1244,52 @@ return ( <div className="space-y-6 pb-20 selection:bg-accent/30 selection:text-w
       {steamResult && <p className="mt-4 rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] px-3 py-2 text-xs text-emerald-200">{steamResult}</p>}
       {steamLinked && <p className="mt-3 text-[11px] leading-relaxed text-slate-500">{t('Steam debe mostrar como públicos los detalles de tus juegos para poder importar la biblioteca.')}</p>}
       {steamLinked && !steamConfigured && <p role="status" className="mt-2 text-[11px] leading-relaxed text-amber-300">{t('La importación todavía no está activada en el servidor.')}</p>}
+    </section>
+
+    <section aria-labelledby="playstation-library-heading" className="flex h-full flex-col rounded-2xl border border-slate-800 bg-[#0f121d] p-5 sm:p-6">
+      <div className="flex flex-1 flex-col gap-4">
+        <div className="flex items-start gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-slate-700 bg-[#07090e] text-[#8fd3ff]"><svg viewBox="0 0 24 24" aria-hidden="true" className="size-5"><path fill="currentColor" d={siPlaystation.path} /></svg></span>
+          <div>
+            <h2 id="playstation-library-heading" className="text-base font-bold text-white">{t('Biblioteca de PlayStation')}</h2>
+            <p className="mt-1 max-w-xl text-xs leading-relaxed text-slate-400">{t('Importa compras de PS4 y PS5 y los juegos jugados con sus horas. Los juegos comprados sin tiempo de juego se añadirán a tu wishlist.')}</p>
+            <p role="status" className={`mt-2 text-xs font-semibold ${playStationConnected ? 'text-emerald-300' : 'text-slate-500'}`}>{t(playStationConnected ? 'PlayStation conectado' : 'PlayStation no conectado')}</p>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {!playStationConnected ? (
+            <button type="button" disabled={!playStationConfigured || playStationBusy} onClick={() => setPlayStationDialogOpen(true)} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-xs font-bold text-on-accent transition hover:bg-accent-hover disabled:opacity-50">
+              <Link2 aria-hidden="true" className="size-3.5" />{t('Conectar PlayStation')}
+            </button>
+          ) : <>
+            <button type="button" disabled={!playStationConfigured || playStationBusy} onClick={() => void importPlayStationLibrary()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-xs font-bold text-on-accent transition hover:bg-accent-hover disabled:opacity-50">
+              <RefreshCw aria-hidden="true" className={`size-3.5 ${playStationBusy ? 'animate-spin' : ''}`} />{t(playStationBusy ? 'Sincronizando...' : 'Sincronizar biblioteca')}
+            </button>
+            <button type="button" disabled={playStationBusy} onClick={() => void disconnectPlayStation()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-700 px-3 text-xs font-semibold text-slate-300 transition hover:border-red-400/40 hover:text-red-300 disabled:opacity-50">
+              <Unlink aria-hidden="true" className="size-3.5" />{t('Desconectar')}
+            </button>
+            <button type="button" disabled={playStationBusy || !playStationConfigured} onClick={() => setPlayStationDialogOpen(true)} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-700 px-3 text-xs font-semibold text-slate-300 transition hover:border-accent/40 hover:text-white disabled:opacity-50">{t('Renovar conexión')}</button>
+          </>}
+        </div>
+      </div>
+      {playStationResult && <p className="mt-4 rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] px-3 py-2 text-xs text-emerald-200">{playStationResult}</p>}
+      {!playStationConfigured && <p role="status" className="mt-3 text-[11px] leading-relaxed text-amber-300">{t('La conexión de PlayStation aún no está configurada en el servidor.')}</p>}
+      <p className="mt-3 text-[11px] leading-relaxed text-slate-500">{t('La API no oficial de PlayStation solo devuelve compras de PS4 y PS5; la lista puede depender de la disponibilidad de PSN y de la privacidad de la cuenta.')}</p>
+    </section>
+
+    <section aria-labelledby="xbox-library-heading" className="flex h-full flex-col rounded-2xl border border-slate-800 bg-[#0f121d] p-5 sm:p-6">
+      <div className="flex flex-1 flex-col gap-4">
+        <div className="flex items-start gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-slate-700 bg-[#07090e] text-[#6cc24a]"><svg viewBox="0 0 24 24" aria-hidden="true" className="size-5"><path fill="currentColor" d="M4.102 21.033A11.95 11.95 0 0 0 12 24a11.96 11.96 0 0 0 7.902-2.967c1.877-1.912-4.316-8.709-7.902-11.417c-3.582 2.708-9.779 9.505-7.898 11.417m11.16-14.406c2.5 2.961 7.484 10.313 6.076 12.912A11.94 11.94 0 0 0 24 12.004a11.95 11.95 0 0 0-3.57-8.536s-.027-.022-.082-.042a.8.8 0 0 0-.281-.045c-.592 0-1.985.434-4.805 3.246M3.654 3.426c-.057.02-.082.041-.086.042A11.96 11.96 0 0 0 0 12.004c0 2.854.998 5.473 2.661 7.533c-1.401-2.605 3.579-9.951 6.08-12.91c-2.82-2.813-4.216-3.245-4.806-3.245a.7.7 0 0 0-.281.046zM12 3.551S9.055 1.828 6.755 1.746c-.903-.033-1.454.295-1.521.339C7.379.646 9.659 0 11.984 0H12c2.334 0 4.605.646 6.766 2.085c-.068-.046-.615-.372-1.52-.339C14.946 1.828 12 3.545 12 3.545z" /></svg></span>
+          <div>
+            <h2 id="xbox-library-heading" className="text-base font-bold text-white">{t('Biblioteca de Xbox')}</h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-400">{t('La conexión de Xbox estará disponible más adelante.')}</p>
+          </div>
+        </div>
+        <span className="mt-auto inline-flex min-h-10 w-fit items-center rounded-lg border border-slate-700 px-3 text-xs font-semibold text-slate-400">{t('Próximamente')}</span>
+      </div>
+    </section>
+    </div>
     </section>
   )}
 
