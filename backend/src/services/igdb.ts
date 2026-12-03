@@ -637,6 +637,8 @@ export class IgdbService {
       const second = ranked[1];
       if (best && (best.score >= 0.84 || (best.score >= 0.78 && best.score - (second?.score ?? 0) >= 0.08 && normalizedTitle.length >= 12))) {
         result.set(normalizedTitle, best.game);
+        await db.createGame(best.game);
+        cacheSet(`game:${best.game.igdbId}`, best.game);
       }
     }
     return result;
