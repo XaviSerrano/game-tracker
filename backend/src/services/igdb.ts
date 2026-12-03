@@ -553,6 +553,45 @@ async function getTwitchToken(): Promise<string> {
 // ==================================================
 
 export class IgdbService {
+  static async getSteamGames(appIds: number[]): Promise<Map<number, Game>> {
+    const result = new Map<number, Game>();
+    const uniqueIds = [...new Set(appIds.filter(id => Number.isSafeInteger(id) && id > 0))];
+    if (!uniqueIds.length) return result;
+
+    const token = await getTwitchToken();
+    const { clientId } = getIgdbCredentials();
+    const externalResponse = await fetchIgdb('https://api.igdb.com/v4/external_games', {
+      method: 'POST',
+      headers: { 'Client-ID': clientId, 'Authorization': `Bearer ${token}`, 'Content-Type': 'text/plain' },
+      body: `fields uid,game; where category = 1 & uid = (${uniqueIds.map(id => `"${id}"`).join(',')}); limit 500;`
+    });
+    if (!externalResponse.ok) throw new Error(`IGDB Steam mapping failed (${externalResponse.status}).`);
+    const mappings = await externalResponse.json() as Array<{ uid?: string; game?: number }>;
+    const gameIds = [...new Set(mappings.map(item => item.game).filter((id): id is number => Number.isSafeInteger(id)))];
+    if (!gameIds.length) return result;
+
+    const gamesResponse = await fetchIgdb('https://api.igdb.com/v4/games', {
+      method: 'POST',
+      headers: { 'Client-ID': clientId, 'Authorization': `Bearer ${token}`, 'Content-Type': 'text/plain' },
+      body: `fields id,name,slug,summary,cover.url,genres.name,platforms.name,first_release_date,total_rating,total_rating_count,screenshots.url; where id = (${gameIds.join(',')}); limit 500;`
+    });
+    if (!gamesResponse.ok) throw new Error(`IGDB game lookup failed (${gamesResponse.status}).`);
+    const games = await gamesResponse.json() as any[];
+    const gameById = new Map<number, Game>();
+    for (const item of games) {
+      const game = mapIgdbGame(item);
+      gameById.set(game.igdbId, game);
+      await db.createGame(game);
+      cacheSet(`game:${game.igdbId}`, game);
+    }
+    for (const mapping of mappings) {
+      const appId = Number(mapping.uid);
+      const game = gameById.get(Number(mapping.game));
+      if (Number.isSafeInteger(appId) && game) result.set(appId, game);
+    }
+    return result;
+  }
+
   // ==================================================
   // SEARCH
   // ==================================================

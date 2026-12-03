@@ -20,6 +20,7 @@ interface StoredUser extends User {
   passwordResetTokenHash?: string | null;
   passwordResetExpiresAt?: string | null;
   googleSub?: string | null;
+  steamId?: string | null;
 }
 
 interface StatsGameSummary {
@@ -144,7 +145,8 @@ export async function initDb(): Promise<void> {
       "passwordSalt" TEXT,
       "passwordResetTokenHash" TEXT,
       "passwordResetExpiresAt" TEXT,
-      "googleSub" TEXT
+      "googleSub" TEXT,
+      "steamId" TEXT
     );
 
     CREATE TABLE IF NOT EXISTS games (
@@ -282,6 +284,8 @@ export async function initDb(): Promise<void> {
   await pool.query(`ALTER TABLE games ADD COLUMN IF NOT EXISTS developers TEXT`);
   await pool.query(`ALTER TABLE games ADD COLUMN IF NOT EXISTS publishers TEXT`);
   await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS "googleSub" TEXT`);
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS "steamId" TEXT`);
+  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_steamId ON users("steamId") WHERE "steamId" IS NOT NULL`);
   await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_googleSub ON users("googleSub") WHERE "googleSub" IS NOT NULL`);
   await pool.query(
     `UPDATE users SET avatar = '/default-avatar.svg' WHERE avatar = '' OR avatar LIKE 'https://api.dicebear.com/%'`
@@ -516,6 +520,57 @@ class GameDatabase {
     );
 
     return (rows[0] as StoredUser) ?? null;
+  }
+
+  async getSteamId(userId: string): Promise<string | null> {
+    const user = await this.getAuthUserById(userId);
+    return user?.steamId ?? null;
+  }
+
+  async linkSteamAccount(userId: string, steamId: string): Promise<boolean> {
+    const { rowCount } = await this.pool.query(
+      `UPDATE users SET "steamId" = $2 WHERE id = $1 AND ("steamId" IS NULL OR "steamId" = $2)
+       AND NOT EXISTS (SELECT 1 FROM users other WHERE other."steamId" = $2 AND other.id <> $1)`,
+      [userId, steamId]
+    );
+    return rowCount === 1;
+  }
+
+  async unlinkSteamAccount(userId: string): Promise<void> {
+    await this.pool.query(`UPDATE users SET "steamId" = NULL WHERE id = $1`, [userId]);
+  }
+
+  async saveSteamImport(userId: string, games: Array<{ gameId: number; hoursPlayed: number }>): Promise<{ played: number; wishlist: number }> {
+    const client = await this.pool.connect();
+    let played = 0;
+    let wishlist = 0;
+    const now = nowIso();
+    try {
+      await client.query('BEGIN');
+      for (const game of games) {
+        const hasPlayed = game.hoursPlayed > 0;
+        const { rows } = await client.query(
+          `INSERT INTO "userGames" ("userId", "gameId", status, "isInWishlist", "hoursPlayed", "updatedAt", "addedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, $6)
+           ON CONFLICT ("userId", "gameId") DO UPDATE SET
+             status = CASE WHEN "userGames".status = 'WISHLIST' AND $7 THEN 'PLAYED' ELSE "userGames".status END,
+             "isInWishlist" = CASE WHEN $7 THEN FALSE ELSE "userGames"."isInWishlist" END,
+             "hoursPlayed" = CASE WHEN $7 THEN $5 ELSE "userGames"."hoursPlayed" END,
+             "updatedAt" = $6
+           RETURNING status`,
+          [userId, game.gameId, hasPlayed ? 'PLAYED' : 'WISHLIST', !hasPlayed, game.hoursPlayed, now, hasPlayed]
+        );
+        if (rows[0]?.status === 'WISHLIST') wishlist += 1;
+        else played += 1;
+      }
+      await client.query('COMMIT');
+      return { played, wishlist };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async deleteAccount(

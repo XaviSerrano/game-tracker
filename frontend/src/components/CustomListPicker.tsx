@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ListPlus, X } from 'lucide-react';
+import { ListPlus, LoaderCircle, X } from 'lucide-react';
 import { apiFetch } from '../api.ts';
 import type { CustomList, Game } from '../types.ts';
 import { useLanguage } from '../i18n.tsx';
@@ -21,10 +21,14 @@ export function CustomListPicker({ game, userId, token, onClose, onMembershipCha
   const [membership, setMembership] = useState<Record<string, boolean>>({});
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
+  const [loadedRequestKey, setLoadedRequestKey] = useState<string | null>(null);
+  const loadingLists = Boolean(game && loadedRequestKey !== `${userId}:${game.igdbId}`);
 
   useEffect(() => {
     if (!game) return;
     let cancelled = false;
+    const requestKey = `${userId}:${game.igdbId}`;
+    setLoadError(false);
     const load = async () => {
       try {
         const response = await apiFetch(`/api/lists?userId=${userId}`, { headers: { Authorization: `Bearer ${token}` } });
@@ -37,6 +41,8 @@ export function CustomListPicker({ game, userId, token, onClose, onMembershipCha
         }
       } catch {
         if (!cancelled) setLoadError(true);
+      } finally {
+        if (!cancelled) setLoadedRequestKey(requestKey);
       }
     };
     void load();
@@ -81,8 +87,16 @@ export function CustomListPicker({ game, userId, token, onClose, onMembershipCha
           <button type="button" onClick={onClose} aria-label={t('Cerrar')} className="rounded p-1 text-slate-400 hover:text-white focus-visible:outline-2 focus-visible:outline-accent"><X className="size-4" aria-hidden="true" /></button>
         </header>
         <p className="text-xs text-slate-300">{game.name}</p>
-        {loadError && <p role="alert" className="text-xs text-red-300">{t('No se pudieron cargar tus listas.')}</p>}
-        {lists.length === 0 && !loadError ? <p className="py-4 text-center text-xs text-slate-400">{t('Todavía no tienes listas personalizadas creadas.')}</p> : (
+        {loadingLists ? (
+          <div role="status" className="flex items-center justify-center gap-2 py-6 text-xs text-slate-400">
+            <LoaderCircle aria-hidden="true" className="size-4 animate-spin text-accent" />
+            {t('Cargando tus listas...')}
+          </div>
+        ) : loadError ? (
+          <p role="alert" className="py-4 text-center text-xs text-red-300">{t('No se pudieron cargar tus listas.')}</p>
+        ) : lists.length === 0 ? (
+          <p className="py-4 text-center text-xs text-slate-400">{t('Todavía no tienes listas personalizadas creadas.')}</p>
+        ) : (
           <div className="max-h-64 space-y-1.5 overflow-y-auto">
             {lists.map(list => {
               const added = membership[list.id] === true;

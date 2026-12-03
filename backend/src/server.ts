@@ -17,6 +17,7 @@ const PASSWORD_RESET_TTL_MS = 1000 * 60 * 60;
 const MIN_PASSWORD_LENGTH = 8;
 const USERNAME_PATTERN = /^[\p{L}\p{N}_-]{3,24}$/u;
 const SESSION_COOKIE_NAME = 'gt_session';
+const steamLinkStates = new Map<string, { userId: string; expiresAt: number }>();
 const DEFAULT_AVATAR = '/default-avatar.svg';
 const MAX_AVATAR_LENGTH = 200_000;
 const AVATAR_DATA_URL = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/;
@@ -646,6 +647,116 @@ app.post('/api/auth/delete-account', authenticate, deleteAccountRateLimit, async
 
 app.get('/api/auth/me', authenticate, (req: AuthenticatedRequest, res) => {
   res.json(req.currUser);
+});
+
+app.get('/api/steam/status', authenticate, async (req: AuthenticatedRequest, res) => {
+  res.json({ linked: Boolean(await db.getSteamId(req.currUser!.id)), configured: Boolean(process.env.STEAM_WEB_API_KEY?.trim()) });
+});
+
+app.post('/api/steam/connect', authenticate, async (req: AuthenticatedRequest, res) => {
+  const state = crypto.randomBytes(24).toString('hex');
+  for (const [key, value] of steamLinkStates) if (value.expiresAt < Date.now()) steamLinkStates.delete(key);
+  steamLinkStates.set(state, { userId: req.currUser!.id, expiresAt: Date.now() + 10 * 60_000 });
+  const protocol = req.get('x-forwarded-proto')?.split(',')[0]?.trim() || req.protocol;
+  const host = req.get('x-forwarded-host')?.split(',')[0]?.trim() || req.get('host');
+  if (!host) return res.status(400).json({ error: 'No se pudo determinar el dominio de GameTracker.' });
+  const callback = `${protocol}://${host}/api/steam/callback`;
+  const steamUrl = new URL('https://steamcommunity.com/openid/login');
+  steamUrl.search = new URLSearchParams({
+    'openid.ns': 'http://specs.openid.net/auth/2.0',
+    'openid.mode': 'checkid_setup',
+    'openid.return_to': `${callback}?state=${state}`,
+    'openid.realm': `${protocol}://${host}/`,
+    'openid.identity': 'http://specs.openid.net/auth/2.0/identifier_select',
+    'openid.claimed_id': 'http://specs.openid.net/auth/2.0/identifier_select'
+  }).toString();
+  res.json({ url: steamUrl.toString() });
+});
+
+app.get('/api/steam/callback', async (req, res) => {
+  const failUrl = new URL('/profile?steam=error', publicAppUrl);
+  const state = typeof req.query.state === 'string' ? req.query.state : '';
+  const pending = steamLinkStates.get(state);
+  steamLinkStates.delete(state);
+  if (!pending || pending.expiresAt < Date.now()) return res.redirect(failUrl.toString());
+
+  const claimedId = typeof req.query['openid.claimed_id'] === 'string' ? req.query['openid.claimed_id'] : '';
+  const identity = typeof req.query['openid.identity'] === 'string' ? req.query['openid.identity'] : '';
+  const signedFields = typeof req.query['openid.signed'] === 'string' ? req.query['openid.signed'].split(',') : [];
+  const steamIdMatch = /^https:\/\/steamcommunity\.com\/openid\/id\/(\d{17})$/.exec(claimedId);
+  const requiredSignedFields = ['claimed_id', 'identity', 'return_to', 'response_nonce', 'assoc_handle', 'op_endpoint'];
+  if (req.query['openid.mode'] !== 'id_res' || req.query['openid.op_endpoint'] !== 'https://steamcommunity.com/openid/login' || !steamIdMatch || identity !== claimedId || requiredSignedFields.some(field => !signedFields.includes(field))) {
+    return res.redirect(failUrl.toString());
+  }
+
+  const nonce = String(req.query['openid.response_nonce'] || '');
+  const protocol = req.get('x-forwarded-proto')?.split(',')[0]?.trim() || req.protocol;
+  const host = req.get('x-forwarded-host')?.split(',')[0]?.trim() || req.get('host') || '';
+  const callback = `${protocol}://${host}/api/steam/callback`;
+  if (!nonce || req.query['openid.return_to'] !== `${callback}?state=${state}`) {
+    return res.redirect(failUrl.toString());
+  }
+  const verification = new URLSearchParams();
+  for (const [key, raw] of Object.entries(req.query)) {
+    if (key.startsWith('openid.') && typeof raw === 'string') verification.set(key, raw);
+  }
+  verification.set('openid.mode', 'check_authentication');
+  try {
+    const response = await fetch('https://steamcommunity.com/openid/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: verification,
+      signal: AbortSignal.timeout(15_000)
+    });
+    const body = await response.text();
+    if (!response.ok || !/^is_valid:true\s*$/m.test(body)) return res.redirect(failUrl.toString());
+    const linked = await db.linkSteamAccount(pending.userId, steamIdMatch[1]);
+    if (!linked) return res.redirect(new URL('/profile?steam=unavailable', publicAppUrl).toString());
+    return res.redirect(new URL('/profile?steam=linked', publicAppUrl).toString());
+  } catch (error) {
+    console.error('Steam OpenID verification failed:', error);
+    return res.redirect(failUrl.toString());
+  }
+});
+
+app.delete('/api/steam/connect', authenticate, async (req: AuthenticatedRequest, res) => {
+  await db.unlinkSteamAccount(req.currUser!.id);
+  res.json({ linked: false });
+});
+
+app.post('/api/steam/import', authenticate, async (req: AuthenticatedRequest, res) => {
+  const steamId = await db.getSteamId(req.currUser!.id);
+  if (!steamId) return res.status(409).json({ error: 'Conecta primero tu cuenta de Steam.' });
+  const apiKey = process.env.STEAM_WEB_API_KEY?.trim();
+  if (!apiKey) return res.status(503).json({ error: 'La importación de Steam todavía no está configurada en el servidor.' });
+
+  try {
+    const steamUrl = new URL('https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/');
+    steamUrl.search = new URLSearchParams({ key: apiKey, steamid: steamId, include_appinfo: 'false', include_played_free_games: 'true' }).toString();
+    const steamResponse = await fetch(steamUrl, { signal: AbortSignal.timeout(30_000) });
+    if (!steamResponse.ok) return res.status(502).json({ error: 'Steam no pudo devolver la biblioteca. Revisa la privacidad de los detalles de tus juegos.' });
+    const payload = await steamResponse.json() as { response?: { game_count?: number; games?: Array<{ appid?: number; playtime_forever?: number }> } };
+    const steamGames = Array.isArray(payload.response?.games) ? payload.response.games : [];
+    if (payload.response?.game_count && steamGames.length === 0) {
+      return res.status(409).json({ error: 'Steam no ha devuelto juegos. Comprueba que los detalles de tu perfil y biblioteca sean públicos.' });
+    }
+
+    const mapped = new Map<number, import('../../shared/types.ts').Game>();
+    for (let index = 0; index < steamGames.length; index += 400) {
+      const batch = steamGames.slice(index, index + 400);
+      const games = await IgdbService.getSteamGames(batch.map(game => Number(game.appid)));
+      for (const [id, game] of games) mapped.set(id, game);
+    }
+    const importRows = steamGames.flatMap(game => {
+      const appId = Number(game.appid);
+      const catalogGame = mapped.get(appId);
+      if (!catalogGame) return [];
+      return [{ gameId: catalogGame.igdbId, hoursPlayed: Math.round(Math.max(0, Number(game.playtime_forever) || 0) / 60 * 10) / 10 }];
+    });
+    const counts = await db.saveSteamImport(req.currUser!.id, importRows);
+    res.json({ ...counts, imported: importRows.length, unmatched: steamGames.length - importRows.length });
+  } catch (error) {
+    console.error('Steam library import failed:', error);
+    res.status(502).json({ error: 'No se pudo importar la biblioteca de Steam. Inténtalo de nuevo.' });
+  }
 });
 
 app.get('/api/auth/methods', authenticate, async (req: AuthenticatedRequest, res) => {

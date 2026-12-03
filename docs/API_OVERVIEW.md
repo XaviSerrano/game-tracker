@@ -26,6 +26,11 @@ origin directly.
 | POST | `/api/auth/logout` | Revoke the current session | Yes |
 | POST | `/api/auth/delete-account` | Delete the current account after password or Google re-verification | Yes |
 | GET | `/api/auth/me` | Return the current user | Yes |
+| GET | `/api/steam/status` | Check whether the current user has connected Steam | Yes |
+| POST | `/api/steam/connect` | Start Steam OpenID linking and return the Steam authorization URL | Yes |
+| GET | `/api/steam/callback` | Verify Steam OpenID and link the returned Steam account | No (signed state) |
+| POST | `/api/steam/import` | Import owned Steam games, playtime and wishlist entries | Yes |
+| DELETE | `/api/steam/connect` | Disconnect the linked Steam account | Yes |
 | GET | `/api/auth/methods` | Return the current user's available sign-in methods | Yes |
 | GET | `/api/users?search=...` | Search public usernames | No |
 | GET | `/api/users/:id` | Read a public profile and follow counts | No |

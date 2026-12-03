@@ -50,6 +50,7 @@ Configure these values in the Render service environment:
 | `DATABASE_SSL_CA` | No | PEM-encoded CA certificate if the PostgreSQL provider uses a private CA; do not use an unverified certificate. |
 | `IGDB_CLIENT_ID` | Yes | Twitch Developer application client ID |
 | `IGDB_CLIENT_SECRET` | Yes | Keep private; backend only |
+| `STEAM_WEB_API_KEY` | For Steam library imports | Steam Web API key; keep private and configure only on the backend. |
 | `GOOGLE_CLIENT_ID` | For Google sign-in | Public OAuth web client ID; must match the frontend client ID |
 | `PUBLIC_APP_URL` | Yes | Public frontend URL used in password-reset links. Required in production; local development defaults to `http://localhost:3000`. |
 | `ROADMAP_MODERATOR_USER_IDS` | No | Comma-separated IDs of existing accounts allowed to moderate roadmap suggestions. Usernames do not grant privileges. |

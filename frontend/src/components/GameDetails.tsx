@@ -889,18 +889,18 @@ export const GameDetails: React.FC<GameDetailsProps> = ({
                   <p className="text-xs font-semibold text-slate-200">{t('Tiempo de juego')}</p>
                 </div>
               </div>
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <p className="text-xs text-slate-300">{t('Historia')}</p>
-                  <p className="mt-1 text-lg font-semibold leading-none text-white">{game.timeToBeat?.hastily ?? '--'}{game.timeToBeat?.hastily != null && <span className="ml-1 text-xs font-semibold text-slate-300">h</span>}</p>
+              <div className="grid grid-cols-3 gap-2 sm:gap-3">
+                <div className="min-w-0">
+                  <p className="min-h-7 text-[10px] font-medium leading-tight text-emerald-300 sm:text-xs">{t('Historia')}</p>
+                  <p className="mt-1 text-lg font-semibold leading-none text-emerald-100">{game.timeToBeat?.hastily ?? '--'}{game.timeToBeat?.hastily != null && <span className="ml-1 text-xs font-semibold text-emerald-300/80">h</span>}</p>
                 </div>
-                <div>
-                  <p className="text-xs text-slate-300">{t('Historia + extras')}</p>
-                  <p className="mt-1 text-lg font-semibold leading-none text-white">{game.timeToBeat?.normally ?? '--'}{game.timeToBeat?.normally != null && <span className="ml-1 text-xs font-semibold text-slate-300">h</span>}</p>
+                <div className="min-w-0">
+                  <p className="min-h-7 text-[10px] font-medium leading-tight text-sky-300 sm:text-xs">{t('Historia + extras')}</p>
+                  <p className="mt-1 text-lg font-semibold leading-none text-sky-100">{game.timeToBeat?.normally ?? '--'}{game.timeToBeat?.normally != null && <span className="ml-1 text-xs font-semibold text-sky-300/80">h</span>}</p>
                 </div>
-                <div>
-                  <p className="text-xs text-slate-300">{t('Completista')}</p>
-                  <p className="mt-1 text-lg font-semibold leading-none text-white">{game.timeToBeat?.completely ?? '--'}{game.timeToBeat?.completely != null && <span className="ml-1 text-xs font-semibold text-slate-300">h</span>}</p>
+                <div className="min-w-0">
+                  <p className="min-h-7 text-[10px] font-medium leading-tight text-amber-300 sm:text-xs">{t('Completista')}</p>
+                  <p className="mt-1 text-lg font-semibold leading-none text-amber-100">{game.timeToBeat?.completely ?? '--'}{game.timeToBeat?.completely != null && <span className="ml-1 text-xs font-semibold text-amber-300/80">h</span>}</p>
                 </div>
               </div>
             </div>

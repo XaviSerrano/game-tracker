@@ -1,7 +1,7 @@
 import { apiFetch } from '../api.ts';
 import React, { useState, useEffect } from 'react';
 import { User, Review, Game, CustomList } from '../types.ts';
-import { Trophy, Swords, PenSquare, Users, Star, X, Search, UserCheck, UserPlus, UserX, Plus, Trash2 } from 'lucide-react';
+import { Trophy, Swords, PenSquare, Users, Star, X, Search, UserCheck, UserPlus, UserX, Plus, Trash2, RefreshCw, Link2, Unlink, CircleHelp } from 'lucide-react';
 import { useLanguage } from '../i18n.tsx';
 import { Dialog } from './Dialog.tsx';
 import { AvatarCropper } from './AvatarCropper.tsx';
@@ -77,6 +77,11 @@ export const UserProfile: React.FC<UserProfileProps> = ({
   const [authMethodsLoading, setAuthMethodsLoading] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [steamLinked, setSteamLinked] = useState(false);
+  const [steamConfigured, setSteamConfigured] = useState(false);
+  const [steamBusy, setSteamBusy] = useState(false);
+  const [steamResult, setSteamResult] = useState('');
+  const [steamHelpOpen, setSteamHelpOpen] = useState(false);
 
   useEffect(() => {
     if (!deleteOpen) return;
@@ -184,6 +189,78 @@ useEffect(() => {
 fetchProfileData();
 setSelectedList(null);
 }, [userId, currentUser.id]);
+
+useEffect(() => {
+  if (!isOwnProfile) return;
+  let active = true;
+  const steamOutcome = new URLSearchParams(window.location.search).get('steam');
+  if (steamOutcome) {
+    const messages: Record<string, string> = {
+      linked: 'Cuenta de Steam conectada correctamente.',
+      error: 'No se pudo conectar Steam. Inténtalo de nuevo.',
+      unavailable: 'Esta cuenta de Steam ya está conectada a otro usuario.'
+    };
+    if (messages[steamOutcome]) notice[steamOutcome === 'linked' ? 'success' : 'error'](t(messages[steamOutcome]));
+    const url = new URL(window.location.href);
+    url.searchParams.delete('steam');
+    window.history.replaceState({}, '', url);
+  }
+  apiFetch('/api/steam/status', { headers: { Authorization: `Bearer ${token}` } })
+    .then(async response => response.ok ? response.json() : { linked: false, configured: false })
+    .then(data => { if (active) { setSteamLinked(Boolean(data.linked)); setSteamConfigured(Boolean(data.configured)); } })
+    .catch(() => { if (active) { setSteamLinked(false); setSteamConfigured(false); } });
+  return () => { active = false; };
+}, [isOwnProfile, token]);
+
+const startSteamConnect = async () => {
+  setSteamBusy(true);
+  try {
+    const response = await apiFetch('/api/steam/connect', {
+      method: 'POST', headers: { Authorization: `Bearer ${token}` }
+    });
+    const data = await response.json();
+    if (!response.ok || typeof data.url !== 'string') throw new Error(data.error || 'No se pudo iniciar la conexión con Steam.');
+    window.location.assign(data.url);
+  } catch (error) {
+    notice.error(t(error instanceof Error ? error.message : 'No se pudo iniciar la conexión con Steam.'));
+    setSteamBusy(false);
+  }
+};
+
+const importSteamLibrary = async () => {
+  setSteamBusy(true);
+  setSteamResult('');
+  try {
+    const response = await apiFetch('/api/steam/import', {
+      method: 'POST', headers: { Authorization: `Bearer ${token}` }
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'No se pudo importar la biblioteca de Steam.');
+    setSteamResult(t('Importados: {imported} · Jugados: {played} · Wishlist: {wishlist} · Sin coincidencia: {unmatched}')
+      .replace('{imported}', String(data.imported)).replace('{played}', String(data.played))
+      .replace('{wishlist}', String(data.wishlist)).replace('{unmatched}', String(data.unmatched)));
+    notice.success(t('Biblioteca de Steam sincronizada.'));
+  } catch (error) {
+    notice.error(t(error instanceof Error ? error.message : 'No se pudo importar la biblioteca de Steam.'));
+  } finally {
+    setSteamBusy(false);
+  }
+};
+
+const disconnectSteam = async () => {
+  setSteamBusy(true);
+  try {
+    const response = await apiFetch('/api/steam/connect', { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+    if (!response.ok) throw new Error('No se pudo desconectar Steam.');
+    setSteamLinked(false);
+    setSteamResult('');
+    notice.success(t('Cuenta de Steam desconectada.'));
+  } catch (error) {
+    notice.error(t(error instanceof Error ? error.message : 'No se pudo desconectar Steam.'));
+  } finally {
+    setSteamBusy(false);
+  }
+};
 
 useEffect(() => {
   if (!editingFavorites) return;
@@ -995,6 +1072,64 @@ return ( <div className="space-y-6 pb-20 selection:bg-accent/30 selection:text-w
         </div>
       </form>
     </Dialog>
+  )}
+
+  {steamHelpOpen && (
+    <Dialog label={t('Hacer pública la biblioteca de Steam')} onClose={() => setSteamHelpOpen(false)}>
+      <section className="w-full max-w-lg rounded-2xl border border-slate-800 bg-[#0f121d] p-5 text-left sm:p-6">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-accent">{t('Conexión de Steam')}</p>
+            <h2 className="mt-1 text-xl font-bold text-white">{t('Hacer pública la biblioteca')}</h2>
+          </div>
+          <button type="button" onClick={() => setSteamHelpOpen(false)} aria-label={t('Cerrar')} className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-800 hover:text-white"><X aria-hidden="true" className="size-4" /></button>
+        </div>
+        <p className="mt-3 text-sm leading-relaxed text-slate-300">{t('Steam solo permite consultar los juegos y las horas si los detalles de tu perfil son públicos. Cambia estos ajustes en Steam:')}</p>
+        <ol className="mt-4 space-y-3 text-sm text-slate-200">
+          <li className="flex gap-3"><span className="grid size-6 shrink-0 place-items-center rounded-full bg-accent/15 text-xs font-bold text-accent">1</span><span>{t('Abre tu perfil de Steam y selecciona Editar perfil.')}</span></li>
+          <li className="flex gap-3"><span className="grid size-6 shrink-0 place-items-center rounded-full bg-accent/15 text-xs font-bold text-accent">2</span><span>{t('Entra en Ajustes de privacidad.')}</span></li>
+          <li className="flex gap-3"><span className="grid size-6 shrink-0 place-items-center rounded-full bg-accent/15 text-xs font-bold text-accent">3</span><span>{t('Pon Mi perfil en Público.')}</span></li>
+          <li className="flex gap-3"><span className="grid size-6 shrink-0 place-items-center rounded-full bg-accent/15 text-xs font-bold text-accent">4</span><span>{t('Pon Detalles de juegos en Público y revisa que los juegos que quieres importar no estén marcados como privados.')}</span></li>
+        </ol>
+        <p className="mt-4 rounded-xl border border-slate-700 bg-[#090b11] p-3 text-xs leading-relaxed text-slate-400">{t('Cuando termines, vuelve a GameTracker y pulsa Sincronizar biblioteca. Si el botón está desactivado o aparece que la importación no está activada, falta habilitar la clave de Steam en el servidor de GameTracker.')}</p>
+        <button type="button" onClick={() => setSteamHelpOpen(false)} className="mt-5 min-h-11 w-full rounded-lg bg-accent px-4 text-sm font-bold text-on-accent transition hover:bg-accent-hover">{t('Entendido')}</button>
+      </section>
+    </Dialog>
+  )}
+
+  {isOwnProfile && (
+    <section aria-labelledby="steam-library-heading" className="rounded-2xl border border-slate-800 bg-[#0f121d] p-5 sm:p-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-slate-700 bg-[#07090e] text-slate-200"><Link2 aria-hidden="true" className="size-4" /></span>
+          <div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h2 id="steam-library-heading" className="text-base font-bold text-white">{t('Biblioteca de Steam')}</h2>
+              <button type="button" onClick={() => setSteamHelpOpen(true)} className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 text-[11px] font-semibold text-slate-400 transition hover:bg-slate-800 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"><CircleHelp aria-hidden="true" className="size-3.5" />{t('Cómo hacerla pública')}</button>
+            </div>
+            <p className="mt-1 max-w-xl text-xs leading-relaxed text-slate-400">{t('Conecta tu cuenta para importar tus juegos. Los que tengan tiempo jugado pasarán a Jugados con sus horas; el resto se añadirá a tu wishlist.')}</p>
+            <p role="status" className={`mt-2 text-xs font-semibold ${steamLinked ? 'text-emerald-300' : 'text-slate-500'}`}>{t(steamLinked ? 'Steam conectado' : 'Steam no conectado')}</p>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2 sm:justify-end">
+          {!steamLinked ? (
+            <button type="button" disabled={steamBusy} onClick={() => void startSteamConnect()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-xs font-bold text-on-accent transition hover:bg-accent-hover disabled:opacity-50">
+              <Link2 aria-hidden="true" className="size-3.5" />{t(steamBusy ? 'Conectando...' : 'Conectar Steam')}
+            </button>
+          ) : <>
+            <button type="button" disabled={steamBusy || !steamConfigured} onClick={() => void importSteamLibrary()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-xs font-bold text-on-accent transition hover:bg-accent-hover disabled:opacity-50">
+              <RefreshCw aria-hidden="true" className={`size-3.5 ${steamBusy ? 'animate-spin' : ''}`} />{t(steamBusy ? 'Sincronizando...' : 'Sincronizar biblioteca')}
+            </button>
+            <button type="button" disabled={steamBusy} onClick={() => void disconnectSteam()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-700 px-3 text-xs font-semibold text-slate-300 transition hover:border-red-400/40 hover:text-red-300 disabled:opacity-50">
+              <Unlink aria-hidden="true" className="size-3.5" />{t('Desconectar')}
+            </button>
+          </>}
+        </div>
+      </div>
+      {steamResult && <p className="mt-4 rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] px-3 py-2 text-xs text-emerald-200">{steamResult}</p>}
+      {steamLinked && <p className="mt-3 text-[11px] leading-relaxed text-slate-500">{t('Steam debe mostrar como públicos los detalles de tus juegos para poder importar la biblioteca.')}</p>}
+      {steamLinked && !steamConfigured && <p role="status" className="mt-2 text-[11px] leading-relaxed text-amber-300">{t('La importación todavía no está activada en el servidor.')}</p>}
+    </section>
   )}
 
   {/* Favorite games */}
