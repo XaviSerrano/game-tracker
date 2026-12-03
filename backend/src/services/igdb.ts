@@ -563,10 +563,10 @@ export class IgdbService {
     const externalResponse = await fetchIgdb('https://api.igdb.com/v4/external_games', {
       method: 'POST',
       headers: { 'Client-ID': clientId, 'Authorization': `Bearer ${token}`, 'Content-Type': 'text/plain' },
-      body: `fields uid,game; where category = 1 & uid = (${uniqueIds.map(id => `"${id}"`).join(',')}); limit 500;`
+      body: `fields uid,game,external_game_source; where external_game_source = 1 & uid = (${uniqueIds.map(id => `"${id}"`).join(',')}); limit 500;`
     });
     if (!externalResponse.ok) throw new Error(`IGDB Steam mapping failed (${externalResponse.status}).`);
-    const mappings = await externalResponse.json() as Array<{ uid?: string; game?: number }>;
+    const mappings = await externalResponse.json() as Array<{ uid?: string; game?: number; external_game_source?: number }>;
     const gameIds = [...new Set(mappings.map(item => item.game).filter((id): id is number => Number.isSafeInteger(id)))];
     if (!gameIds.length) return result;
 
