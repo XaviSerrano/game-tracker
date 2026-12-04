@@ -35,6 +35,11 @@ origin directly.
 | POST | `/api/playstation/connect` | Exchange a supplied NPSSO for an encrypted PSN refresh token | Yes |
 | POST | `/api/playstation/import` | Import PS4/PS5 purchases, played games and playtime | Yes |
 | DELETE | `/api/playstation/connect` | Disconnect the linked PlayStation account | Yes |
+| GET | `/api/xbox/status` | Check whether the current user has connected Xbox | Yes |
+| POST | `/api/xbox/connect` | Start Microsoft OAuth for Xbox account linking | Yes |
+| GET | `/api/xbox/callback` | Exchange the Microsoft authorization code and link the Xbox account | No (signed state) |
+| POST | `/api/xbox/import` | Import matching games from the user's Xbox inventory | Yes |
+| DELETE | `/api/xbox/connect` | Disconnect the linked Xbox account | Yes |
 | GET | `/api/auth/methods` | Return the current user's available sign-in methods | Yes |
 | GET | `/api/users?search=...` | Search public usernames | No |
 | GET | `/api/users/:id` | Read a public profile and follow counts | No |

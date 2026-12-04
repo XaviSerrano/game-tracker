@@ -722,6 +722,49 @@ export class IgdbService {
     return result;
   }
 
+  static async getXboxGamesByTitleIds(titleIds: string[]): Promise<Map<string, Game>> {
+    const result = new Map<string, Game>();
+    const uniqueIds = [...new Set(titleIds.filter(id => /^\d+$/.test(id)))];
+    if (!uniqueIds.length) return result;
+
+    const token = await getTwitchToken();
+    const { clientId } = getIgdbCredentials();
+    const mappings = new Map<string, number>();
+    for (const sourceId of [11, 31]) {
+      const response = await fetchIgdb('https://api.igdb.com/v4/external_games', {
+        method: 'POST',
+        headers: { 'Client-ID': clientId, Authorization: `Bearer ${token}`, 'Content-Type': 'text/plain' },
+        body: `fields uid,game; where external_game_source = ${sourceId} & uid = (${uniqueIds.map(id => `"${escapeIgdbString(id)}"`).join(',')}); limit 500;`
+      });
+      if (!response.ok) throw new Error(`IGDB Xbox title lookup failed (${response.status}).`);
+      const entries = await response.json() as Array<{ uid?: string; game?: number }>;
+      for (const entry of entries) {
+        if (entry.uid && Number.isSafeInteger(entry.game)) mappings.set(entry.uid, entry.game!);
+      }
+    }
+    if (!mappings.size) return result;
+
+    const gameIds = [...new Set(mappings.values())];
+    const gamesResponse = await fetchIgdb('https://api.igdb.com/v4/games', {
+      method: 'POST',
+      headers: { 'Client-ID': clientId, Authorization: `Bearer ${token}`, 'Content-Type': 'text/plain' },
+      body: `fields id,name,slug,summary,cover.url,genres.name,platforms.name,first_release_date,total_rating,total_rating_count,screenshots.url; where id = (${gameIds.join(',')}); limit 500;`
+    });
+    if (!gamesResponse.ok) throw new Error(`IGDB Xbox game lookup failed (${gamesResponse.status}).`);
+    const gameById = new Map<number, Game>();
+    for (const item of await gamesResponse.json() as any[]) {
+      const game = mapIgdbGame(item);
+      gameById.set(game.igdbId, game);
+      await db.createGame(game);
+      cacheSet(`game:${game.igdbId}`, game);
+    }
+    for (const [titleId, gameId] of mappings) {
+      const game = gameById.get(gameId);
+      if (game) result.set(titleId, game);
+    }
+    return result;
+  }
+
   // ==================================================
   // SEARCH
   // ==================================================

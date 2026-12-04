@@ -6,6 +6,7 @@ import { OAuth2Client, type TokenPayload } from 'google-auth-library';
 import { db, initDb } from './db.ts';
 import { IgdbService } from './services/igdb.ts';
 import { connectPlayStation, decryptPsnRefreshToken, encryptPsnRefreshToken, fetchPlayStationLibrary, isPsnEncryptionConfigured, PlayStationSyncError } from './services/playstation.ts';
+import { connectXbox, decryptXboxRefreshToken, encryptXboxRefreshToken, fetchXboxLibrary, isXboxConfigured, xboxRedirectUri } from './services/xbox.ts';
 import { translateText } from './services/translate.ts';
 import type { Activity, ActivityType, User, UserGame, CustomList, Review, Game, GameStatus, RoadmapSuggestionStatus } from '../../shared/types.ts';
 
@@ -19,6 +20,7 @@ const MIN_PASSWORD_LENGTH = 8;
 const USERNAME_PATTERN = /^[\p{L}\p{N}_-]{3,24}$/u;
 const SESSION_COOKIE_NAME = 'gt_session';
 const steamLinkStates = new Map<string, { userId: string; expiresAt: number }>();
+const xboxLinkStates = new Map<string, { userId: string; expiresAt: number }>();
 const DEFAULT_AVATAR = '/default-avatar.svg';
 const MAX_AVATAR_LENGTH = 200_000;
 const AVATAR_DATA_URL = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/;
@@ -288,6 +290,14 @@ const playStationConnectRateLimit = createRateLimiter(
 );
 const playStationImportRateLimit = createRateLimiter(
   'playstation_import', 12, 15 * 60 * 1000,
+  (req) => (req as AuthenticatedRequest).currUser?.id || getRequestIp(req)
+);
+const xboxConnectRateLimit = createRateLimiter(
+  'xbox_connect', 5, 60 * 60 * 1000,
+  (req) => (req as AuthenticatedRequest).currUser?.id || getRequestIp(req)
+);
+const xboxImportRateLimit = createRateLimiter(
+  'xbox_import', 12, 15 * 60 * 1000,
   (req) => (req as AuthenticatedRequest).currUser?.id || getRequestIp(req)
 );
 const roadmapSuggestionRateLimit = createRateLimiter(
@@ -884,6 +894,119 @@ app.post('/api/playstation/import', authenticate, playStationImportRateLimit, as
       return res.status(502).json({ error: errors[error.code] });
     }
     res.status(502).json({ error: 'No se pudo guardar la sincronización de PlayStation. Inténtalo de nuevo.' });
+  }
+});
+
+app.get('/api/xbox/status', authenticate, async (req: AuthenticatedRequest, res) => {
+  const connection = await db.getXboxConnection(req.currUser!.id);
+  res.json({ connected: Boolean(connection), gamertag: connection?.gamertag ?? '', configured: isXboxConfigured() });
+});
+
+app.post('/api/xbox/connect', authenticate, xboxConnectRateLimit, (req: AuthenticatedRequest, res) => {
+  if (!isXboxConfigured()) {
+    return res.status(503).json({ error: 'La conexión de Xbox aún no está configurada en el servidor.' });
+  }
+  try {
+    const state = crypto.randomBytes(24).toString('hex');
+    for (const [key, value] of xboxLinkStates) if (value.expiresAt < Date.now()) xboxLinkStates.delete(key);
+    xboxLinkStates.set(state, { userId: req.currUser!.id, expiresAt: Date.now() + 10 * 60_000 });
+    const authorizeUrl = new URL('https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize');
+    authorizeUrl.search = new URLSearchParams({
+      client_id: process.env.XBOX_CLIENT_ID!.trim(),
+      response_type: 'code',
+      response_mode: 'query',
+      redirect_uri: xboxRedirectUri(),
+      scope: 'XboxLive.signin XboxLive.offline_access',
+      state,
+      prompt: 'select_account'
+    }).toString();
+    res.json({ url: authorizeUrl.toString() });
+  } catch {
+    res.status(503).json({ error: 'La conexión de Xbox aún no está configurada en el servidor.' });
+  }
+});
+
+app.get('/api/xbox/callback', async (req, res) => {
+  const resultUrl = (result: 'linked' | 'error' | 'unavailable') => new URL(`/profile?xbox=${result}`, publicAppUrl).toString();
+  const state = typeof req.query.state === 'string' ? req.query.state : '';
+  const pending = xboxLinkStates.get(state);
+  xboxLinkStates.delete(state);
+  if (!pending || pending.expiresAt < Date.now() || typeof req.query.code !== 'string' || req.query.error) {
+    return res.redirect(resultUrl('error'));
+  }
+
+  try {
+    const connection = await connectXbox(req.query.code);
+    const saved = await db.saveXboxConnection(
+      pending.userId,
+      connection.xuid,
+      connection.gamertag,
+      connection.refreshTokenEncrypted
+    );
+    return res.redirect(resultUrl(saved ? 'linked' : 'unavailable'));
+  } catch (error) {
+    console.error('Xbox account connection failed:', error);
+    return res.redirect(resultUrl('error'));
+  }
+});
+
+app.delete('/api/xbox/connect', authenticate, async (req: AuthenticatedRequest, res) => {
+  await db.unlinkXboxAccount(req.currUser!.id);
+  res.json({ connected: false });
+});
+
+app.post('/api/xbox/import', authenticate, xboxImportRateLimit, async (req: AuthenticatedRequest, res) => {
+  if (!isXboxConfigured()) return res.status(503).json({ error: 'La conexión de Xbox aún no está configurada en el servidor.' });
+  const connection = await db.getXboxConnection(req.currUser!.id);
+  if (!connection) return res.status(409).json({ error: 'Conecta primero tu cuenta de Xbox.' });
+
+  try {
+    const library = await fetchXboxLibrary(connection.refreshTokenEncrypted, async encryptedToken => {
+      await db.rotateXboxRefreshToken(req.currUser!.id, encryptedToken);
+    });
+    const gamesByTitleId = await IgdbService.getXboxGamesByTitleIds(library.titles.map(title => title.titleId));
+    const titlesWithNames = library.titles.filter(title => title.name.trim());
+    const gamesByName = titlesWithNames.length
+      ? await IgdbService.getGamesByNames(titlesWithNames.map(title => title.name))
+      : new Map<string, Game>();
+    const normalizeXboxTitle = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const importedByGame = new Map<number, { gameId: number; hoursPlayed: number; played: boolean }>();
+    let matchedTitleCount = 0;
+    for (const title of library.titles) {
+      const game = gamesByTitleId.get(title.titleId) ?? (title.name ? gamesByName.get(normalizeXboxTitle(title.name)) : undefined);
+      if (!game) continue;
+      matchedTitleCount += 1;
+      const imported = importedByGame.get(game.igdbId);
+      importedByGame.set(game.igdbId, {
+        gameId: game.igdbId,
+        hoursPlayed: 0,
+        played: Boolean(imported?.played || library.playedTitleIds.has(title.titleId))
+      });
+    }
+    const importRows = [...importedByGame.values()];
+    const counts = await db.saveImportedGames(req.currUser!.id, importRows);
+    const warning = library.warnings.length
+      ? 'Xbox no pudo devolver los nombres de algunos juegos jugados; se importaron los títulos que pudieron identificarse.'
+      : undefined;
+    res.json({
+      ...counts,
+      imported: importRows.length,
+      unmatched: library.titles.length - matchedTitleCount,
+      warning
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (message === 'reauth_required') {
+      return res.status(401).json({ error: 'La sesión de Xbox ha caducado. Desconecta y vuelve a conectar tu cuenta.' });
+    }
+    if (message === 'permission_denied') {
+      return res.status(403).json({ error: 'Xbox no permite consultar el inventario de esta cuenta.' });
+    }
+    if (message === 'inventory_unavailable') {
+      return res.status(502).json({ error: 'Xbox no pudo devolver el inventario ahora. Inténtalo de nuevo más tarde.' });
+    }
+    console.error('Xbox library import failed:', error);
+    return res.status(502).json({ error: 'No se pudo sincronizar la biblioteca de Xbox. Inténtalo de nuevo.' });
   }
 });
 

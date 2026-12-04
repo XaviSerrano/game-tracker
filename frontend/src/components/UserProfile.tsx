@@ -89,6 +89,11 @@ export const UserProfile: React.FC<UserProfileProps> = ({
   const [playStationNpsso, setPlayStationNpsso] = useState('');
   const [playStationDialogOpen, setPlayStationDialogOpen] = useState(false);
   const [playStationResult, setPlayStationResult] = useState('');
+  const [xboxConnected, setXboxConnected] = useState(false);
+  const [xboxConfigured, setXboxConfigured] = useState(false);
+  const [xboxBusy, setXboxBusy] = useState(false);
+  const [xboxResult, setXboxResult] = useState('');
+  const [xboxGamertag, setXboxGamertag] = useState('');
 
   useEffect(() => {
     if (!deleteOpen) return;
@@ -212,20 +217,37 @@ useEffect(() => {
     url.searchParams.delete('steam');
     window.history.replaceState({}, '', url);
   }
+  const xboxOutcome = new URLSearchParams(window.location.search).get('xbox');
+  if (xboxOutcome) {
+    const messages: Record<string, string> = {
+      linked: 'Cuenta de Xbox conectada correctamente.',
+      error: 'No se pudo conectar Xbox. Inténtalo de nuevo.',
+      unavailable: 'Esta cuenta de Xbox ya está conectada a otro usuario.'
+    };
+    if (messages[xboxOutcome]) notice[xboxOutcome === 'linked' ? 'success' : 'error'](t(messages[xboxOutcome]));
+    const url = new URL(window.location.href);
+    url.searchParams.delete('xbox');
+    window.history.replaceState({}, '', url);
+  }
   Promise.allSettled([
     apiFetch('/api/steam/status', { headers: { Authorization: `Bearer ${token}` } }),
-    apiFetch('/api/playstation/status', { headers: { Authorization: `Bearer ${token}` } })
-  ]).then(async ([steamResult, psnResult]) => {
+    apiFetch('/api/playstation/status', { headers: { Authorization: `Bearer ${token}` } }),
+    apiFetch('/api/xbox/status', { headers: { Authorization: `Bearer ${token}` } })
+  ]).then(async ([steamResult, psnResult, xboxResult]) => {
     const steam = steamResult.status === 'fulfilled' && steamResult.value.ok ? await steamResult.value.json() : { linked: false, configured: false };
     const psn = psnResult.status === 'fulfilled' && psnResult.value.ok ? await psnResult.value.json() : { connected: false, configured: false };
+    const xbox = xboxResult.status === 'fulfilled' && xboxResult.value.ok ? await xboxResult.value.json() : { connected: false, configured: false, gamertag: '' };
     if (active) {
       setSteamLinked(Boolean(steam.linked));
       setSteamConfigured(Boolean(steam.configured));
       setPlayStationConnected(Boolean(psn.connected));
       setPlayStationConfigured(Boolean(psn.configured));
+      setXboxConnected(Boolean(xbox.connected));
+      setXboxConfigured(Boolean(xbox.configured));
+      setXboxGamertag(typeof xbox.gamertag === 'string' ? xbox.gamertag : '');
     }
   }).catch(() => {
-    if (active) { setSteamLinked(false); setSteamConfigured(false); setPlayStationConnected(false); setPlayStationConfigured(false); }
+    if (active) { setSteamLinked(false); setSteamConfigured(false); setPlayStationConnected(false); setPlayStationConfigured(false); setXboxConnected(false); setXboxConfigured(false); setXboxGamertag(''); }
   });
   return () => { active = false; };
 }, [isOwnProfile, token]);
@@ -340,6 +362,63 @@ const disconnectPlayStation = async () => {
     notice.error(t(error instanceof Error ? error.message : 'No se pudo desconectar PlayStation.'));
   } finally {
     setPlayStationBusy(false);
+  }
+};
+
+const startXboxConnect = async () => {
+  setXboxBusy(true);
+  try {
+    const response = await apiFetch('/api/xbox/connect', {
+      method: 'POST', headers: { Authorization: `Bearer ${token}` }
+    });
+    const data = await response.json();
+    if (!response.ok || typeof data.url !== 'string') throw new Error(data.error || 'No se pudo iniciar la conexión con Xbox.');
+    window.location.assign(data.url);
+  } catch (error) {
+    notice.error(t(error instanceof Error ? error.message : 'No se pudo iniciar la conexión con Xbox.'));
+    setXboxBusy(false);
+  }
+};
+
+const importXboxLibrary = async () => {
+  setXboxBusy(true);
+  setXboxResult('');
+  try {
+    const response = await apiFetch('/api/xbox/import', {
+      method: 'POST', headers: { Authorization: `Bearer ${token}` }
+    });
+    const data = await response.json();
+    if (response.status === 429) {
+      const retryAfterSeconds = Number(response.headers.get('Retry-After'));
+      const minutes = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0 ? Math.ceil(retryAfterSeconds / 60) : 15;
+      throw new Error(t('Demasiados intentos. Vuelve a probar en {minutes} min.').replace('{minutes}', String(minutes)));
+    }
+    if (!response.ok) throw new Error(data.error || 'No se pudo sincronizar la biblioteca de Xbox.');
+    setXboxResult(t('Importados: {imported} · Jugados: {played} · Wishlist: {wishlist} · Sin coincidencia: {unmatched}')
+      .replace('{imported}', String(data.imported)).replace('{played}', String(data.played))
+      .replace('{wishlist}', String(data.wishlist)).replace('{unmatched}', String(data.unmatched)));
+    if (typeof data.warning === 'string') setXboxResult(current => `${current} · ${t(data.warning)}`);
+    notice.success(t('Biblioteca de Xbox sincronizada.'));
+  } catch (error) {
+    notice.error(t(error instanceof Error ? error.message : 'No se pudo sincronizar la biblioteca de Xbox.'));
+  } finally {
+    setXboxBusy(false);
+  }
+};
+
+const disconnectXbox = async () => {
+  setXboxBusy(true);
+  try {
+    const response = await apiFetch('/api/xbox/connect', { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+    if (!response.ok) throw new Error('No se pudo desconectar Xbox.');
+    setXboxConnected(false);
+    setXboxGamertag('');
+    setXboxResult('');
+    notice.success(t('Cuenta de Xbox desconectada.'));
+  } catch (error) {
+    notice.error(t(error instanceof Error ? error.message : 'No se pudo desconectar Xbox.'));
+  } finally {
+    setXboxBusy(false);
   }
 };
 
@@ -1190,13 +1269,24 @@ return ( <div className="space-y-6 pb-20 selection:bg-accent/30 selection:text-w
         </div>
         <ol className="mt-4 space-y-3 text-sm text-slate-200">
           <li className="flex gap-3"><span className="grid size-6 shrink-0 place-items-center rounded-full bg-accent/15 text-xs font-bold text-accent">1</span><span>{t('Inicia sesión con tu cuenta en PlayStation.com en el mismo navegador:')} <a href="https://www.playstation.com/" target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2">{t('Abrir PlayStation.com')}</a></span></li>
-          <li className="flex gap-3"><span className="grid size-6 shrink-0 place-items-center rounded-full bg-accent/15 text-xs font-bold text-accent">2</span><span>{t('Abre este enlace en esa misma sesión y copia solo el valor npsso que aparece en el JSON:')} <a href="https://ca.account.sony.com/api/v1/ssocookie" target="_blank" rel="noreferrer" className="break-all text-accent underline underline-offset-2">ca.account.sony.com/api/v1/ssocookie</a></span></li>
-          <li className="flex gap-3"><span className="grid size-6 shrink-0 place-items-center rounded-full bg-accent/15 text-xs font-bold text-accent">3</span><span>{t('Vuelve aquí, pega el token y pulsa Conectar.')}</span></li>
+          <li className="flex gap-3"><span className="grid size-6 shrink-0 place-items-center rounded-full bg-accent/15 text-xs font-bold text-accent">2</span><span>{t('Abre este enlace en esa misma sesión y copia todo el JSON que devuelve Sony:')} <a href="https://ca.account.sony.com/api/v1/ssocookie" target="_blank" rel="noreferrer" className="break-all text-accent underline underline-offset-2">ca.account.sony.com/api/v1/ssocookie</a></span></li>
+          <li className="flex gap-3"><span className="grid size-6 shrink-0 place-items-center rounded-full bg-accent/15 text-xs font-bold text-accent">3</span><span>{t('Vuelve aquí, pega el JSON completo y pulsa Conectar; extraeremos el NPSSO automáticamente.')}</span></li>
         </ol>
         <p className="mt-3 rounded-lg border border-slate-700 bg-[#090b11] px-3 py-2 text-xs leading-relaxed text-slate-400">{t('Si el enlace de NPSSO muestra invalid_grant, vuelve a PlayStation.com, inicia sesión en este mismo navegador y abre el enlace otra vez.')}</p>
         <p className="mt-4 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] p-3 text-xs leading-relaxed text-amber-100">{t('El NPSSO da acceso a tu cuenta como una contraseña. GameTracker lo intercambia en el servidor y no lo guarda; el token de renovación se almacena cifrado. Esta conexión usa una API no oficial de PlayStation y puede dejar de funcionar si Sony la cambia.')}</p>
-        <label htmlFor="playstation-npsso" className="mt-4 block text-xs font-semibold text-slate-300">{t('Token NPSSO')}</label>
-        <input id="playstation-npsso" type="password" autoComplete="off" required maxLength={256} value={playStationNpsso} onChange={event => setPlayStationNpsso(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-lg border border-slate-700 bg-[#07090e] px-3 text-sm text-white outline-none focus:border-accent" />
+        <label htmlFor="playstation-npsso" className="mt-4 block text-xs font-semibold text-slate-300">{t('NPSSO o JSON de Sony')}</label>
+        <input id="playstation-npsso" type="password" autoComplete="off" required maxLength={256} value={playStationNpsso} onChange={event => setPlayStationNpsso(event.target.value)} onPaste={event => {
+          const pasted = event.clipboardData.getData('text').trim();
+          try {
+            const parsed: unknown = JSON.parse(pasted);
+            if (parsed && typeof parsed === 'object' && 'npsso' in parsed && typeof parsed.npsso === 'string') {
+              event.preventDefault();
+              setPlayStationNpsso(parsed.npsso.trim());
+            }
+          } catch {
+            // Plain NPSSO values use the browser's normal paste behavior.
+          }
+        }} className="mt-1.5 min-h-11 w-full rounded-lg border border-slate-700 bg-[#07090e] px-3 text-sm text-white outline-none focus:border-accent" />
         {!playStationConfigured && <p role="status" className="mt-2 text-xs text-amber-300">{t('La conexión de PlayStation aún no está configurada en el servidor.')}</p>}
         <div className="mt-5 flex flex-wrap justify-end gap-2">
           <button type="button" disabled={playStationBusy} onClick={() => { setPlayStationDialogOpen(false); setPlayStationNpsso(''); }} className="min-h-11 rounded-lg border border-slate-700 px-4 text-sm font-semibold text-slate-300">{t('Cancelar')}</button>
@@ -1283,10 +1373,30 @@ return ( <div className="space-y-6 pb-20 selection:bg-accent/30 selection:text-w
           <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-slate-700 bg-[#07090e] text-[#6cc24a]"><svg viewBox="0 0 24 24" aria-hidden="true" className="size-5"><path fill="currentColor" d="M4.102 21.033A11.95 11.95 0 0 0 12 24a11.96 11.96 0 0 0 7.902-2.967c1.877-1.912-4.316-8.709-7.902-11.417c-3.582 2.708-9.779 9.505-7.898 11.417m11.16-14.406c2.5 2.961 7.484 10.313 6.076 12.912A11.94 11.94 0 0 0 24 12.004a11.95 11.95 0 0 0-3.57-8.536s-.027-.022-.082-.042a.8.8 0 0 0-.281-.045c-.592 0-1.985.434-4.805 3.246M3.654 3.426c-.057.02-.082.041-.086.042A11.96 11.96 0 0 0 0 12.004c0 2.854.998 5.473 2.661 7.533c-1.401-2.605 3.579-9.951 6.08-12.91c-2.82-2.813-4.216-3.245-4.806-3.245a.7.7 0 0 0-.281.046zM12 3.551S9.055 1.828 6.755 1.746c-.903-.033-1.454.295-1.521.339C7.379.646 9.659 0 11.984 0H12c2.334 0 4.605.646 6.766 2.085c-.068-.046-.615-.372-1.52-.339C14.946 1.828 12 3.545 12 3.545z" /></svg></span>
           <div>
             <h2 id="xbox-library-heading" className="text-base font-bold text-white">{t('Biblioteca de Xbox')}</h2>
-            <p className="mt-1 text-xs leading-relaxed text-slate-400">{t('La conexión de Xbox estará disponible más adelante.')}</p>
+            <p className="mt-1 text-xs leading-relaxed text-slate-400">{t('Importa los juegos que Xbox muestra en tu inventario. Los títulos con logros aparecerán en Jugados; los demás, en wishlist. Xbox no facilita las horas jugadas.')}</p>
+            <p role="status" className={`mt-2 text-xs font-semibold ${xboxConnected ? 'text-emerald-300' : 'text-slate-500'}`}>
+              {xboxConnected
+                ? t('Xbox conectado') + (xboxGamertag ? ` · ${xboxGamertag}` : '')
+                : t('Xbox no conectado')}
+            </p>
           </div>
         </div>
-        <span className="mt-auto inline-flex min-h-10 w-fit items-center rounded-lg border border-slate-700 px-3 text-xs font-semibold text-slate-400">{t('Próximamente')}</span>
+        <div className="mt-auto flex flex-wrap gap-2">
+          {!xboxConnected ? (
+            <button type="button" disabled={!xboxConfigured || xboxBusy} onClick={() => void startXboxConnect()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-xs font-bold text-on-accent transition hover:bg-accent-hover disabled:opacity-50">
+              <Link2 aria-hidden="true" className="size-3.5" />{t(xboxBusy ? 'Conectando...' : 'Conectar Xbox')}
+            </button>
+          ) : <>
+            <button type="button" disabled={!xboxConfigured || xboxBusy} onClick={() => void importXboxLibrary()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-xs font-bold text-on-accent transition hover:bg-accent-hover disabled:opacity-50">
+              <RefreshCw aria-hidden="true" className={`size-3.5 ${xboxBusy ? 'animate-spin' : ''}`} />{t(xboxBusy ? 'Sincronizando...' : 'Sincronizar biblioteca')}
+            </button>
+            <button type="button" disabled={xboxBusy} onClick={() => void disconnectXbox()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-700 px-3 text-xs font-semibold text-slate-300 transition hover:border-red-400/40 hover:text-red-300 disabled:opacity-50">
+              <Unlink aria-hidden="true" className="size-3.5" />{t('Desconectar')}
+            </button>
+          </>}
+        </div>
+        {xboxResult && <p role="status" className="mt-3 rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] px-3 py-2 text-xs text-emerald-200">{xboxResult}</p>}
+        {!xboxConfigured && <p role="status" className="mt-3 text-[11px] leading-relaxed text-amber-300">{t('La conexión de Xbox aún no está configurada en el servidor.')}</p>}
       </div>
     </section>
     </div>

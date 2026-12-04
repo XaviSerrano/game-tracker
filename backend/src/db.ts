@@ -22,6 +22,9 @@ interface StoredUser extends User {
   googleSub?: string | null;
   steamId?: string | null;
   psnRefreshTokenEncrypted?: string | null;
+  xboxXuid?: string | null;
+  xboxGamertag?: string | null;
+  xboxRefreshTokenEncrypted?: string | null;
 }
 
 interface StatsGameSummary {
@@ -148,7 +151,10 @@ export async function initDb(): Promise<void> {
       "passwordResetExpiresAt" TEXT,
       "googleSub" TEXT,
       "steamId" TEXT,
-      "psnRefreshTokenEncrypted" TEXT
+      "psnRefreshTokenEncrypted" TEXT,
+      "xboxXuid" TEXT,
+      "xboxGamertag" TEXT,
+      "xboxRefreshTokenEncrypted" TEXT
     );
 
     CREATE TABLE IF NOT EXISTS games (
@@ -288,7 +294,11 @@ export async function initDb(): Promise<void> {
   await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS "googleSub" TEXT`);
   await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS "steamId" TEXT`);
   await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS "psnRefreshTokenEncrypted" TEXT`);
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS "xboxXuid" TEXT`);
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS "xboxGamertag" TEXT`);
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS "xboxRefreshTokenEncrypted" TEXT`);
   await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_steamId ON users("steamId") WHERE "steamId" IS NOT NULL`);
+  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_xboxXuid ON users("xboxXuid") WHERE "xboxXuid" IS NOT NULL`);
   await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_googleSub ON users("googleSub") WHERE "googleSub" IS NOT NULL`);
   await pool.query(
     `UPDATE users SET avatar = '/default-avatar.svg' WHERE avatar = '' OR avatar LIKE 'https://api.dicebear.com/%'`
@@ -565,6 +575,37 @@ class GameDatabase {
     );
   }
 
+  async getXboxConnection(userId: string): Promise<{ xuid: string; gamertag: string; refreshTokenEncrypted: string } | null> {
+    const { rows } = await this.pool.query(
+      `SELECT "xboxXuid", "xboxGamertag", "xboxRefreshTokenEncrypted" FROM users WHERE id = $1`, [userId]
+    );
+    const row = rows[0];
+    if (!row?.xboxXuid || !row?.xboxRefreshTokenEncrypted) return null;
+    return { xuid: row.xboxXuid, gamertag: row.xboxGamertag ?? '', refreshTokenEncrypted: row.xboxRefreshTokenEncrypted };
+  }
+
+  async saveXboxConnection(userId: string, xuid: string, gamertag: string, refreshTokenEncrypted: string): Promise<boolean> {
+    const { rowCount } = await this.pool.query(
+      `UPDATE users SET "xboxXuid" = $2, "xboxGamertag" = $3, "xboxRefreshTokenEncrypted" = $4
+       WHERE id = $1 AND ("xboxXuid" IS NULL OR "xboxXuid" = $2)
+       AND NOT EXISTS (SELECT 1 FROM users other WHERE other."xboxXuid" = $2 AND other.id <> $1)`,
+      [userId, xuid, gamertag, refreshTokenEncrypted]
+    );
+    return rowCount === 1;
+  }
+
+  async rotateXboxRefreshToken(userId: string, refreshTokenEncrypted: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE users SET "xboxRefreshTokenEncrypted" = $2 WHERE id = $1`, [userId, refreshTokenEncrypted]
+    );
+  }
+
+  async unlinkXboxAccount(userId: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE users SET "xboxXuid" = NULL, "xboxGamertag" = NULL, "xboxRefreshTokenEncrypted" = NULL WHERE id = $1`, [userId]
+    );
+  }
+
   async saveImportedGames(userId: string, games: Array<{ gameId: number; hoursPlayed: number; played?: boolean }>): Promise<{ played: number; wishlist: number }> {
     const client = await this.pool.connect();
     let played = 0;
@@ -580,7 +621,7 @@ class GameDatabase {
            ON CONFLICT ("userId", "gameId") DO UPDATE SET
              status = CASE WHEN "userGames".status = 'WISHLIST' AND $7 THEN 'PLAYED' ELSE "userGames".status END,
              "isInWishlist" = CASE WHEN $7 THEN FALSE ELSE "userGames"."isInWishlist" END,
-             "hoursPlayed" = CASE WHEN $7 THEN $5 ELSE "userGames"."hoursPlayed" END,
+             "hoursPlayed" = CASE WHEN $7 AND $5 > 0 THEN $5 ELSE "userGames"."hoursPlayed" END,
              "updatedAt" = $6
            RETURNING status`,
           [userId, game.gameId, hasPlayed ? 'PLAYED' : 'WISHLIST', !hasPlayed, game.hoursPlayed, now, hasPlayed]
