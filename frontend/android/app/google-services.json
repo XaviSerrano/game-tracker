@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "330699890801",
+    "project_id": "gametracker-9b8c5",
+    "storage_bucket": "gametracker-9b8c5.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:330699890801:android:9e2f197910c974b365bbd0",
+        "android_client_info": {
+          "package_name": "space.gametracker.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAyFfKA0XJ3IS28Txz8HjJjJhRzeg3MUJA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

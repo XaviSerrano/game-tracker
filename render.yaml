@@ -22,6 +22,8 @@ services:
         sync: false
       - key: PSN_TOKEN_ENCRYPTION_KEY
         sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
       - key: XBOX_CLIENT_ID
         sync: false
       - key: XBOX_CLIENT_SECRET

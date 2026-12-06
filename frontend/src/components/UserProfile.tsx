@@ -1,13 +1,15 @@
 import { apiFetch } from '../api.ts';
 import React, { useState, useEffect } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { User, Review, Game, CustomList } from '../types.ts';
 import { siPlaystation, siSteam } from 'simple-icons';
-import { Trophy, Swords, PenSquare, Users, Star, X, Search, UserCheck, UserPlus, UserX, Plus, Trash2, RefreshCw, Link2, Unlink, CircleHelp } from 'lucide-react';
+import { Trophy, Swords, PenSquare, Users, Star, X, Search, UserCheck, UserPlus, UserX, Plus, Trash2, RefreshCw, Link2, Unlink, CircleHelp, Bell, BellOff } from 'lucide-react';
 import { useLanguage } from '../i18n.tsx';
 import { Dialog } from './Dialog.tsx';
 import { AvatarCropper } from './AvatarCropper.tsx';
 import { GoogleSignInButton } from './GoogleSignInButton.tsx';
 import { useActionNotice } from './ActionNotice.tsx';
+import { disablePushForUser, enablePushForUser, isPushEnabled as getStoredPushEnabled } from '../lib/pushNotifications.ts';
 
 const DEFAULT_AVATAR = '/default-avatar.svg';
 
@@ -34,7 +36,7 @@ export const UserProfile: React.FC<UserProfileProps> = ({
   onSelectGame,
   onSelectUser,
 }) => {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const notice = useActionNotice();
   const [profile, setProfile] = useState<
     | (User & {
@@ -94,6 +96,23 @@ export const UserProfile: React.FC<UserProfileProps> = ({
   const [xboxBusy, setXboxBusy] = useState(false);
   const [xboxResult, setXboxResult] = useState('');
   const [xboxGamertag, setXboxGamertag] = useState('');
+  const [pushEnabled, setPushEnabledState] = useState(() => getStoredPushEnabled(currentUser.id));
+  const [pushConfigured, setPushConfigured] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+
+  useEffect(() => {
+    if (userId !== currentUser.id || !Capacitor.isNativePlatform()) return;
+    let active = true;
+    setPushEnabledState(getStoredPushEnabled(currentUser.id));
+    apiFetch('/api/push/config')
+      .then(async response => {
+        if (!response.ok) throw new Error('Push configuration could not be loaded.');
+        return response.json();
+      })
+      .then(data => { if (active) setPushConfigured(Boolean(data.configured)); })
+      .catch(error => console.error('Unable to load push configuration:', error));
+    return () => { active = false; };
+  }, [currentUser.id, userId]);
 
   useEffect(() => {
     if (!deleteOpen) return;
@@ -517,6 +536,37 @@ Authorization: `Bearer ${token}`,
   notice.error(t('No se pudo actualizar el seguimiento.'));
 }
 
+};
+
+const handlePushNotificationsToggle = async () => {
+  setPushBusy(true);
+  try {
+    if (pushEnabled) {
+      await disablePushForUser(currentUser.id);
+      setPushEnabledState(false);
+      notice.success(t('Notificaciones desactivadas en este dispositivo.'));
+      return;
+    }
+
+    if (!pushConfigured) {
+      notice.error(t('Las notificaciones push todavía no están configuradas en el servidor.'));
+      return;
+    }
+
+    const enabled = await enablePushForUser(currentUser.id, language, true);
+    if (!enabled) {
+      notice.error(t('No se concedió permiso para mostrar notificaciones.'));
+      return;
+    }
+    setPushEnabledState(true);
+    notice.success(t('Notificaciones activadas en este dispositivo.'));
+  } catch (error) {
+    if (pushEnabled) setPushEnabledState(false);
+    console.error('Unable to update push notification preference:', error);
+    notice.error(t('No se pudo actualizar la configuración de notificaciones.'));
+  } finally {
+    setPushBusy(false);
+  }
 };
 
 const openSocialModal = async (tab: 'followers' | 'following') => {
@@ -1296,6 +1346,30 @@ return ( <div className="space-y-6 pb-20 selection:bg-accent/30 selection:text-w
     </Dialog>
   )}
 
+  {isOwnProfile && Capacitor.isNativePlatform() && (
+    <section aria-labelledby="push-notifications-heading" className="flex flex-col gap-4 rounded-2xl border border-slate-800 bg-[#0f121d] p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+      <div>
+        <h2 id="push-notifications-heading" className="text-base font-bold text-white">{t('Notificaciones push')}</h2>
+        <p className="mt-1 text-xs text-slate-400">{t('Recibe un aviso cuando alguien empiece a seguirte.')}</p>
+        <p role="status" className={`mt-2 text-xs font-semibold ${pushConfigured ? (pushEnabled ? 'text-emerald-300' : 'text-slate-500') : 'text-amber-300'}`}>
+          {pushConfigured
+            ? t(pushEnabled ? 'Notificaciones activas en este dispositivo.' : 'Notificaciones desactivadas en este dispositivo.')
+            : t('Las notificaciones push todavía no están configuradas en el servidor.')}
+        </p>
+      </div>
+      <button
+        type="button"
+        disabled={pushBusy || (!pushEnabled && !pushConfigured)}
+        aria-pressed={pushEnabled}
+        onClick={() => void handlePushNotificationsToggle()}
+        className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-lg px-4 text-xs font-bold transition disabled:opacity-50 ${pushEnabled ? 'border border-slate-700 text-slate-300 hover:border-red-400/40 hover:text-red-300' : 'bg-accent text-on-accent hover:bg-accent-hover'}`}
+      >
+        {pushEnabled ? <BellOff aria-hidden="true" className="size-3.5" /> : <Bell aria-hidden="true" className="size-3.5" />}
+        {t(pushBusy ? 'Actualizando...' : (pushEnabled ? 'Desactivar notificaciones' : 'Activar notificaciones'))}
+      </button>
+    </section>
+  )}
+
   {isOwnProfile && (
     <section aria-labelledby="platform-connections-heading" className="space-y-4">
     <div>
@@ -1304,100 +1378,101 @@ return ( <div className="space-y-6 pb-20 selection:bg-accent/30 selection:text-w
     </div>
     <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-3">
     <section aria-labelledby="steam-library-heading" className="flex h-full flex-col rounded-2xl border border-slate-800 bg-[#0f121d] p-5 sm:p-6">
-      <div className="flex flex-1 flex-col gap-4">
+      <div className="flex flex-1 flex-col">
         <div className="flex items-start gap-3">
           <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-slate-700 bg-[#07090e] text-slate-200"><svg viewBox="0 0 24 24" aria-hidden="true" className="size-5"><path fill="currentColor" d={siSteam.path} /></svg></span>
           <div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <div className="flex min-h-6 items-center">
               <h2 id="steam-library-heading" className="text-base font-bold text-white">{t('Biblioteca de Steam')}</h2>
-              <button type="button" onClick={() => setSteamHelpOpen(true)} className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 text-[11px] font-semibold text-slate-400 transition hover:bg-slate-800 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"><CircleHelp aria-hidden="true" className="size-3.5" />{t('Cómo hacerla pública')}</button>
             </div>
-            <p className="mt-1 max-w-xl text-xs leading-relaxed text-slate-400">{t('Conecta tu cuenta para importar tus juegos. Los que tengan tiempo jugado pasarán a Jugados con sus horas; el resto se añadirá a tu wishlist.')}</p>
-            <p role="status" className={`mt-2 text-xs font-semibold ${steamLinked ? 'text-emerald-300' : 'text-slate-500'}`}>{t(steamLinked ? 'Steam conectado' : 'Steam no conectado')}</p>
+            <div className="mt-2 flex min-h-5 items-center justify-between gap-2">
+              <p role="status" className={`text-xs font-semibold ${steamLinked ? 'text-emerald-300' : 'text-slate-500'}`}>{t(steamLinked ? 'Steam conectado' : 'Steam no conectado')}</p>
+              <button type="button" onClick={() => setSteamHelpOpen(true)} className="inline-flex shrink-0 items-center gap-1 rounded-md text-[10px] font-semibold text-slate-400 transition hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"><CircleHelp aria-hidden="true" className="size-3.5" />{t('Cómo hacerla pública')}</button>
+            </div>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {!steamLinked ? (
-            <button type="button" disabled={steamBusy} onClick={() => void startSteamConnect()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-xs font-bold text-on-accent transition hover:bg-accent-hover disabled:opacity-50">
-              <Link2 aria-hidden="true" className="size-3.5" />{t(steamBusy ? 'Conectando...' : 'Conectar Steam')}
-            </button>
-          ) : <>
-            <button type="button" disabled={steamBusy || !steamConfigured} onClick={() => void importSteamLibrary()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-xs font-bold text-on-accent transition hover:bg-accent-hover disabled:opacity-50">
-              <RefreshCw aria-hidden="true" className={`size-3.5 ${steamBusy ? 'animate-spin' : ''}`} />{t(steamBusy ? 'Sincronizando...' : 'Sincronizar biblioteca')}
-            </button>
+        <div className="mt-4 space-y-2">
+          <button type="button" disabled={steamBusy || (steamLinked && !steamConfigured)} onClick={() => steamLinked ? void importSteamLibrary() : void startSteamConnect()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-xs font-bold text-on-accent transition hover:bg-accent-hover disabled:opacity-50">
+            {steamLinked
+              ? <RefreshCw aria-hidden="true" className={`size-3.5 ${steamBusy ? 'animate-spin' : ''}`} />
+              : <Link2 aria-hidden="true" className="size-3.5" />}
+            {t(steamLinked ? (steamBusy ? 'Sincronizando...' : 'Sincronizar biblioteca') : (steamBusy ? 'Conectando...' : 'Conectar Steam'))}
+          </button>
+          {steamLinked && <div className="flex flex-wrap gap-2">
             <button type="button" disabled={steamBusy} onClick={() => void disconnectSteam()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-700 px-3 text-xs font-semibold text-slate-300 transition hover:border-red-400/40 hover:text-red-300 disabled:opacity-50">
               <Unlink aria-hidden="true" className="size-3.5" />{t('Desconectar')}
             </button>
-          </>}
+          </div>}
         </div>
       </div>
-      {steamResult && <p className="mt-4 rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] px-3 py-2 text-xs text-emerald-200">{steamResult}</p>}
-      {steamLinked && <p className="mt-3 text-[11px] leading-relaxed text-slate-500">{t('Steam debe mostrar como públicos los detalles de tus juegos para poder importar la biblioteca.')}</p>}
-      {steamLinked && !steamConfigured && <p role="status" className="mt-2 text-[11px] leading-relaxed text-amber-300">{t('La importación todavía no está activada en el servidor.')}</p>}
+      {(steamResult || steamLinked) && <div className="mt-auto pt-3">
+        {steamResult && <p role="status" className="mt-2 rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] px-3 py-2 text-xs text-emerald-200">{steamResult}</p>}
+        {steamLinked && <p className="mt-2 text-[11px] leading-relaxed text-slate-500">{t('Steam debe mostrar como públicos los detalles de tus juegos para poder importar la biblioteca.')}</p>}
+        {steamLinked && !steamConfigured && <p role="status" className="mt-2 text-[11px] leading-relaxed text-amber-300">{t('La importación todavía no está activada en el servidor.')}</p>}
+      </div>}
     </section>
 
     <section aria-labelledby="playstation-library-heading" className="flex h-full flex-col rounded-2xl border border-slate-800 bg-[#0f121d] p-5 sm:p-6">
-      <div className="flex flex-1 flex-col gap-4">
+      <div className="flex flex-1 flex-col">
         <div className="flex items-start gap-3">
           <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-slate-700 bg-[#07090e] text-[#8fd3ff]"><svg viewBox="0 0 24 24" aria-hidden="true" className="size-5"><path fill="currentColor" d={siPlaystation.path} /></svg></span>
           <div>
             <h2 id="playstation-library-heading" className="text-base font-bold text-white">{t('Biblioteca de PlayStation')}</h2>
-            <p className="mt-1 max-w-xl text-xs leading-relaxed text-slate-400">{t('Importa compras de PS4 y PS5 y los juegos jugados con sus horas. Los juegos comprados sin tiempo de juego se añadirán a tu wishlist.')}</p>
-            <p role="status" className={`mt-2 text-xs font-semibold ${playStationConnected ? 'text-emerald-300' : 'text-slate-500'}`}>{t(playStationConnected ? 'PlayStation conectado' : 'PlayStation no conectado')}</p>
+            <p role="status" className={`mt-2 min-h-5 text-xs font-semibold ${playStationConnected ? 'text-emerald-300' : 'text-slate-500'}`}>{t(playStationConnected ? 'PlayStation conectado' : 'PlayStation no conectado')}</p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {!playStationConnected ? (
-            <button type="button" disabled={!playStationConfigured || playStationBusy} onClick={() => setPlayStationDialogOpen(true)} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-xs font-bold text-on-accent transition hover:bg-accent-hover disabled:opacity-50">
-              <Link2 aria-hidden="true" className="size-3.5" />{t('Conectar PlayStation')}
-            </button>
-          ) : <>
-            <button type="button" disabled={!playStationConfigured || playStationBusy} onClick={() => void importPlayStationLibrary()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-xs font-bold text-on-accent transition hover:bg-accent-hover disabled:opacity-50">
-              <RefreshCw aria-hidden="true" className={`size-3.5 ${playStationBusy ? 'animate-spin' : ''}`} />{t(playStationBusy ? 'Sincronizando...' : 'Sincronizar biblioteca')}
-            </button>
+        <div className="mt-4 space-y-2">
+          <button type="button" disabled={!playStationConfigured || playStationBusy} onClick={() => playStationConnected ? void importPlayStationLibrary() : setPlayStationDialogOpen(true)} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-xs font-bold text-on-accent transition hover:bg-accent-hover disabled:opacity-50">
+            {playStationConnected
+              ? <RefreshCw aria-hidden="true" className={`size-3.5 ${playStationBusy ? 'animate-spin' : ''}`} />
+              : <Link2 aria-hidden="true" className="size-3.5" />}
+            {t(playStationConnected ? (playStationBusy ? 'Sincronizando...' : 'Sincronizar biblioteca') : 'Conectar PlayStation')}
+          </button>
+          {playStationConnected && <div className="flex flex-wrap gap-2">
             <button type="button" disabled={playStationBusy} onClick={() => void disconnectPlayStation()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-700 px-3 text-xs font-semibold text-slate-300 transition hover:border-red-400/40 hover:text-red-300 disabled:opacity-50">
               <Unlink aria-hidden="true" className="size-3.5" />{t('Desconectar')}
             </button>
             <button type="button" disabled={playStationBusy || !playStationConfigured} onClick={() => setPlayStationDialogOpen(true)} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-700 px-3 text-xs font-semibold text-slate-300 transition hover:border-accent/40 hover:text-white disabled:opacity-50">{t('Renovar conexión')}</button>
-          </>}
+          </div>}
         </div>
       </div>
-      {playStationResult && <p className="mt-4 rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] px-3 py-2 text-xs text-emerald-200">{playStationResult}</p>}
-      {!playStationConfigured && <p role="status" className="mt-3 text-[11px] leading-relaxed text-amber-300">{t('La conexión de PlayStation aún no está configurada en el servidor.')}</p>}
-      <p className="mt-3 text-[11px] leading-relaxed text-slate-500">{t('La API no oficial de PlayStation solo devuelve compras de PS4 y PS5; la lista puede depender de la disponibilidad de PSN y de la privacidad de la cuenta.')}</p>
+      {(playStationResult || !playStationConfigured) && <div className="mt-auto pt-3">
+        {playStationResult && <p role="status" className="rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] px-3 py-2 text-xs text-emerald-200">{playStationResult}</p>}
+        {!playStationConfigured && <p role="status" className="text-[11px] leading-relaxed text-amber-300">{t('La conexión de PlayStation aún no está configurada en el servidor.')}</p>}
+      </div>}
     </section>
 
     <section aria-labelledby="xbox-library-heading" className="flex h-full flex-col rounded-2xl border border-slate-800 bg-[#0f121d] p-5 sm:p-6">
-      <div className="flex flex-1 flex-col gap-4">
+      <div className="flex flex-1 flex-col">
         <div className="flex items-start gap-3">
           <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-slate-700 bg-[#07090e] text-[#6cc24a]"><svg viewBox="0 0 24 24" aria-hidden="true" className="size-5"><path fill="currentColor" d="M4.102 21.033A11.95 11.95 0 0 0 12 24a11.96 11.96 0 0 0 7.902-2.967c1.877-1.912-4.316-8.709-7.902-11.417c-3.582 2.708-9.779 9.505-7.898 11.417m11.16-14.406c2.5 2.961 7.484 10.313 6.076 12.912A11.94 11.94 0 0 0 24 12.004a11.95 11.95 0 0 0-3.57-8.536s-.027-.022-.082-.042a.8.8 0 0 0-.281-.045c-.592 0-1.985.434-4.805 3.246M3.654 3.426c-.057.02-.082.041-.086.042A11.96 11.96 0 0 0 0 12.004c0 2.854.998 5.473 2.661 7.533c-1.401-2.605 3.579-9.951 6.08-12.91c-2.82-2.813-4.216-3.245-4.806-3.245a.7.7 0 0 0-.281.046zM12 3.551S9.055 1.828 6.755 1.746c-.903-.033-1.454.295-1.521.339C7.379.646 9.659 0 11.984 0H12c2.334 0 4.605.646 6.766 2.085c-.068-.046-.615-.372-1.52-.339C14.946 1.828 12 3.545 12 3.545z" /></svg></span>
           <div>
             <h2 id="xbox-library-heading" className="text-base font-bold text-white">{t('Biblioteca de Xbox')}</h2>
-            <p className="mt-1 text-xs leading-relaxed text-slate-400">{t('Importa los juegos que Xbox muestra en tu inventario. Los títulos con logros aparecerán en Jugados; los demás, en wishlist. Xbox no facilita las horas jugadas.')}</p>
-            <p role="status" className={`mt-2 text-xs font-semibold ${xboxConnected ? 'text-emerald-300' : 'text-slate-500'}`}>
+            <p role="status" className={`mt-2 min-h-5 text-xs font-semibold ${xboxConnected ? 'text-emerald-300' : 'text-slate-500'}`}>
               {xboxConnected
                 ? t('Xbox conectado') + (xboxGamertag ? ` · ${xboxGamertag}` : '')
                 : t('Xbox no conectado')}
             </p>
           </div>
         </div>
-        <div className="mt-auto flex flex-wrap gap-2">
-          {!xboxConnected ? (
-            <button type="button" disabled={!xboxConfigured || xboxBusy} onClick={() => void startXboxConnect()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-xs font-bold text-on-accent transition hover:bg-accent-hover disabled:opacity-50">
-              <Link2 aria-hidden="true" className="size-3.5" />{t(xboxBusy ? 'Conectando...' : 'Conectar Xbox')}
-            </button>
-          ) : <>
-            <button type="button" disabled={!xboxConfigured || xboxBusy} onClick={() => void importXboxLibrary()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-xs font-bold text-on-accent transition hover:bg-accent-hover disabled:opacity-50">
-              <RefreshCw aria-hidden="true" className={`size-3.5 ${xboxBusy ? 'animate-spin' : ''}`} />{t(xboxBusy ? 'Sincronizando...' : 'Sincronizar biblioteca')}
-            </button>
+        <div className="mt-4 space-y-2">
+          <button type="button" disabled={!xboxConfigured || xboxBusy} onClick={() => xboxConnected ? void importXboxLibrary() : void startXboxConnect()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-xs font-bold text-on-accent transition hover:bg-accent-hover disabled:opacity-50">
+            {xboxConnected
+              ? <RefreshCw aria-hidden="true" className={`size-3.5 ${xboxBusy ? 'animate-spin' : ''}`} />
+              : <Link2 aria-hidden="true" className="size-3.5" />}
+            {t(xboxConnected ? (xboxBusy ? 'Sincronizando...' : 'Sincronizar biblioteca') : (xboxBusy ? 'Conectando...' : 'Conectar Xbox'))}
+          </button>
+          {xboxConnected && <div className="flex flex-wrap gap-2">
             <button type="button" disabled={xboxBusy} onClick={() => void disconnectXbox()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-700 px-3 text-xs font-semibold text-slate-300 transition hover:border-red-400/40 hover:text-red-300 disabled:opacity-50">
               <Unlink aria-hidden="true" className="size-3.5" />{t('Desconectar')}
             </button>
-          </>}
+          </div>}
         </div>
-        {xboxResult && <p role="status" className="mt-3 rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] px-3 py-2 text-xs text-emerald-200">{xboxResult}</p>}
-        {!xboxConfigured && <p role="status" className="mt-3 text-[11px] leading-relaxed text-amber-300">{t('La conexión de Xbox aún no está configurada en el servidor.')}</p>}
       </div>
+      {(xboxResult || !xboxConfigured) && <div className="mt-auto pt-3">
+        {xboxResult && <p role="status" className="rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] px-3 py-2 text-xs text-emerald-200">{xboxResult}</p>}
+        {!xboxConfigured && <p role="status" className="text-[11px] leading-relaxed text-amber-300">{t('La conexión de Xbox aún no está configurada en el servidor.')}</p>}
+      </div>}
     </section>
     </div>
     </section>

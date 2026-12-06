@@ -7,6 +7,7 @@ import { db, initDb } from './db.ts';
 import { IgdbService } from './services/igdb.ts';
 import { connectPlayStation, decryptPsnRefreshToken, encryptPsnRefreshToken, fetchPlayStationLibrary, isPsnEncryptionConfigured, PlayStationSyncError } from './services/playstation.ts';
 import { connectXbox, decryptXboxRefreshToken, encryptXboxRefreshToken, fetchXboxLibrary, isXboxConfigured, xboxRedirectUri } from './services/xbox.ts';
+import { isPushConfigured, sendNewFollowerPushes } from './services/push.ts';
 import { translateText } from './services/translate.ts';
 import type { Activity, ActivityType, User, UserGame, CustomList, Review, Game, GameStatus, RoadmapSuggestionStatus } from '../../shared/types.ts';
 
@@ -1160,6 +1161,42 @@ app.get('/api/social/feed', async (req, res) => {
   });
 
 // Seguir/Dejar de seguir a un usuario
+app.get('/api/push/config', (_req, res) => {
+  res.json({ configured: isPushConfigured() });
+});
+
+app.post('/api/push/devices', authenticate, async (req: AuthenticatedRequest, res) => {
+  if (!isPushConfigured()) {
+    return res.status(503).json({ error: 'Las notificaciones push todavía no están configuradas en el servidor.' });
+  }
+
+  const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+  const previousToken = typeof req.body?.previousToken === 'string' ? req.body.previousToken.trim() : '';
+  const platform = req.body?.platform;
+  const language = req.body?.language === 'en' ? 'en' : 'es';
+  if (token.length < 20 || token.length > 4096) {
+    return res.status(400).json({ error: 'El token de notificaciones no es válido.' });
+  }
+  if (platform !== 'android' && platform !== 'ios') {
+    return res.status(400).json({ error: 'La plataforma móvil no es válida.' });
+  }
+  if (previousToken.length > 4096) {
+    return res.status(400).json({ error: 'El token anterior no es válido.' });
+  }
+
+  await db.savePushDevice(req.currUser!.id, token, platform, language, previousToken || undefined);
+  res.status(204).end();
+});
+
+app.delete('/api/push/devices', authenticate, async (req: AuthenticatedRequest, res) => {
+  const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+  if (token.length < 20 || token.length > 4096) {
+    return res.status(400).json({ error: 'El token de notificaciones no es válido.' });
+  }
+  await db.removePushDevice(req.currUser!.id, token);
+  res.status(204).end();
+});
+
 app.post('/api/social/follow/:userId', authenticate, async (req: AuthenticatedRequest, res) => {
   const me = req.currUser!;
   const targetId = req.params.userId;
@@ -1185,6 +1222,13 @@ app.post('/api/social/follow/:userId', authenticate, async (req: AuthenticatedRe
       details: `@${me.username} comenzó a seguir a @${target.username}`,
       createdAt: new Date().toISOString()
     });
+
+    void db.getPushDevices(target.id)
+      .then(devices => sendNewFollowerPushes(devices, me.username, me.id))
+      .then(invalidTokens => db.removePushTokens(invalidTokens))
+      .catch(error => {
+        console.error('No se pudo enviar la notificación de nuevo seguidor:', error instanceof Error ? error.message : 'Error desconocido.');
+      });
   }
 
   res.json({ following: isFollowingNow });

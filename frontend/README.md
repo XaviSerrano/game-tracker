@@ -40,6 +40,25 @@ restart, logout, navigation, external links, and account deletion on actual
 devices before release. Password recovery currently opens the web recovery
 flow; the app does not yet support Android App Links.
 
+### Push notifications
+
+Android push notifications use Firebase Cloud Messaging (FCM). To enable them:
+
+1. Create a Firebase project, add an Android app with package ID
+   `space.gametracker.app`, and put its `google-services.json` at
+   `frontend/android/app/google-services.json`.
+2. Enable the Firebase Cloud Messaging API. Create a server service account
+   with the **Firebase Cloud Messaging API Admin** role and store its complete
+   JSON in the backend environment variable `FIREBASE_SERVICE_ACCOUNT_JSON`.
+   For local development, put it in `backend/.env`; in production, add it to
+   the Render backend service's environment. Never commit the service-account
+   private key.
+3. Rebuild and install the Android app. In the signed-in profile, the user can
+   enable follower alerts and grant Android notification permission.
+
+The repository currently has an Android project only. iOS push delivery also
+needs an iOS app target and APNs credentials in Firebase.
+
 The root
 and backend dependencies must also be installed before starting both services.
 See the repository [README](../README.md) for setup and deployment.

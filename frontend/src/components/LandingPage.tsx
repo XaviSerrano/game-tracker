@@ -190,9 +190,17 @@ export const LandingPage: FC<LandingPageProps> = ({ onDiscover, onGoRoadmap, onO
               <p className="mt-5 text-sm text-slate-400">{t('Tu colección, tu ritmo, tus próximas aventuras.')}</p>
             </div>
 
-            <div className="relative mx-auto w-full max-w-[38rem] lg:mx-0 lg:max-w-none">
-              <div>
-                <div className="flex items-start justify-between gap-4">
+            <div className="relative isolate mx-auto w-full max-w-[38rem] lg:mx-0 lg:max-w-none">
+              <img
+                src="/mascot/game-tracker-greeting.png"
+                alt=""
+                aria-hidden="true"
+                width="900"
+                height="900"
+                className="pointer-events-none absolute -right-3 -top-12 z-0 w-36 rotate-[10deg] object-contain drop-shadow-[0_18px_22px_rgba(0,0,0,0.42)] sm:-right-4 sm:-top-16 sm:w-44 lg:-right-6 lg:-top-24 lg:w-56 lg:rotate-[12deg]"
+              />
+              <div className="relative z-10">
+                <div className="relative z-10 flex items-start justify-between gap-4">
                   <div className="flex items-center gap-3">
                     <span className="grid size-11 place-items-center rounded-xl bg-accent/10 text-accent">
                       <LibraryBig className="size-5" aria-hidden="true" />
@@ -210,7 +218,7 @@ export const LandingPage: FC<LandingPageProps> = ({ onDiscover, onGoRoadmap, onO
                   width="1038"
                   height="828"
                   fetchPriority="high"
-                  className="mt-6 block h-auto w-full rounded-xl border border-white/[0.08]"
+                  className="relative z-10 mt-6 block h-auto w-full rounded-xl border border-white/[0.08]"
                 />
               </div>
               <div className="relative mt-4 flex items-center justify-end gap-4 px-1 text-xs text-slate-400">

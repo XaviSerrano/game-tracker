@@ -2,6 +2,7 @@ import { apiFetch } from './api.ts';
 import { useState, useEffect, lazy, Suspense } from 'react';
 import { App as NativeApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
+import { PushNotifications } from '@capacitor/push-notifications';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import {
   Compass,
@@ -24,6 +25,7 @@ import { Dialog } from './components/Dialog.tsx';
 import { HeroCarousel } from './components/HeroCarousel.tsx';
 import { LegalPage, type LegalPageKind } from './components/LegalPage.tsx';
 import { Roadmap } from './components/Roadmap.tsx';
+import { clearPushLocalState, disablePushForUser, enablePushForUser, isPushEnabled, setPushEnabled } from './lib/pushNotifications.ts';
 
 const Onboarding = lazy(() => import('./components/Onboarding.tsx').then(m => ({ default: m.Onboarding })));
 const HomeFeed = lazy(() => import('./components/HomeFeed.tsx').then(m => ({ default: m.HomeFeed })));
@@ -53,6 +55,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<MainTab>('feed');
   const [allUsers, setAllUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
+  const [pendingPushFollowerId, setPendingPushFollowerId] = useState<string | null>(null);
   const [pathname, setPathname] = useState(() =>
     typeof window !== 'undefined' ? window.location.pathname : '/'
   );
@@ -107,6 +110,42 @@ export default function App() {
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
+
+  useEffect(() => {
+    if (!currentUser || !Capacitor.isNativePlatform() || !isPushEnabled(currentUser.id)) return;
+    let active = true;
+    void enablePushForUser(currentUser.id, language, false)
+      .then(enabled => {
+        if (active && !enabled) setPushEnabled(currentUser.id, false);
+      })
+      .catch(error => console.error('Unable to refresh push registration:', error));
+    return () => { active = false; };
+  }, [currentUser?.id, language]);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let active = true;
+    let removeListener: (() => void) | null = null;
+    void PushNotifications.addListener('pushNotificationActionPerformed', ({ notification }) => {
+      const followerId = notification.data?.followerId;
+      if (!active || typeof followerId !== 'string') return;
+      setPendingPushFollowerId(followerId);
+    }).then(handle => {
+      if (active) removeListener = () => { void handle.remove(); };
+      else void handle.remove();
+    }).catch(error => console.error('Unable to listen for push notification actions:', error));
+    return () => {
+      active = false;
+      removeListener?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!currentUser || !pendingPushFollowerId) return;
+    setSelectedGameId(null);
+    setSelectedUserId(pendingPushFollowerId);
+    setPendingPushFollowerId(null);
+  }, [currentUser?.id, pendingPushFollowerId]);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
@@ -256,6 +295,7 @@ export default function App() {
   };
 
   const clearLocalSession = () => {
+    if (currentUser) clearPushLocalState(currentUser.id);
     setCurrentUser(null);
     setToken(null);
     setSelectedGameId(null);
@@ -264,6 +304,11 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    if (currentUser && Capacitor.isNativePlatform()) {
+      await disablePushForUser(currentUser.id).catch(err => {
+        console.error('Push device cleanup failed:', err);
+      });
+    }
     try {
       await apiFetch('/api/auth/logout', {
         method: 'POST',

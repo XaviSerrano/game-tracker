@@ -230,6 +230,15 @@ export async function initDb(): Promise<void> {
       CHECK ("followerId" != "followingId")
     );
 
+    CREATE TABLE IF NOT EXISTS pushDevices (
+      token TEXT PRIMARY KEY,
+      "userId" TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      platform TEXT NOT NULL CHECK (platform IN ('android', 'ios')),
+      language TEXT NOT NULL DEFAULT 'es' CHECK (language IN ('es', 'en')),
+      "createdAt" TEXT NOT NULL,
+      "updatedAt" TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS roadmapSuggestions (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
@@ -283,6 +292,7 @@ export async function initDb(): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_activities_createdAt ON activities("createdAt");
     CREATE INDEX IF NOT EXISTS idx_sessions_expiresAt ON sessions("expiresAt");
     CREATE INDEX IF NOT EXISTS idx_securityEvents_createdAt ON "securityEvents"("createdAt");
+    CREATE INDEX IF NOT EXISTS idx_pushDevices_userId ON pushDevices("userId");
   `);
 
   // Migraciones idempotentes para despliegues previos a estas columnas.
@@ -1516,6 +1526,66 @@ class GameDatabase {
     );
 
     return rows.map((row: any) => row.followingId);
+  }
+
+  async savePushDevice(
+    userId: string,
+    token: string,
+    platform: 'android' | 'ios',
+    language: 'es' | 'en',
+    previousToken?: string
+  ): Promise<void> {
+    const client = await this.pool.connect();
+    const now = nowIso();
+    try {
+      await client.query('BEGIN');
+      if (previousToken && previousToken !== token) {
+        await client.query(
+          `DELETE FROM pushDevices WHERE token = $1 AND "userId" = $2`,
+          [previousToken, userId]
+        );
+      }
+      await client.query(
+        `INSERT INTO pushDevices (token, "userId", platform, language, "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, $5)
+         ON CONFLICT (token) DO UPDATE SET
+           "userId" = EXCLUDED."userId",
+           platform = EXCLUDED.platform,
+           language = EXCLUDED.language,
+           "updatedAt" = EXCLUDED."updatedAt"`,
+        [token, userId, platform, language, now]
+      );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async getPushDevices(userId: string): Promise<Array<{ token: string; platform: 'android' | 'ios'; language: 'es' | 'en' }>> {
+    const { rows } = await this.pool.query(
+      `SELECT token, platform, language FROM pushDevices WHERE "userId" = $1`,
+      [userId]
+    );
+    return rows.map((row: any) => ({
+      token: row.token,
+      platform: row.platform,
+      language: row.language === 'en' ? 'en' : 'es'
+    }));
+  }
+
+  async removePushDevice(userId: string, token: string): Promise<void> {
+    await this.pool.query(
+      `DELETE FROM pushDevices WHERE "userId" = $1 AND token = $2`,
+      [userId, token]
+    );
+  }
+
+  async removePushTokens(tokens: string[]): Promise<void> {
+    if (tokens.length === 0) return;
+    await this.pool.query(`DELETE FROM pushDevices WHERE token = ANY($1::text[])`, [tokens]);
   }
 
   async toggleFollow(
