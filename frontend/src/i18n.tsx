@@ -708,7 +708,6 @@ const translations: Record<string, string> = Object.fromEntries([
   ['Descubre información, plataformas, valoraciones y reseñas de videojuegos en GameTracker.', 'Explore video game details, platforms, ratings, and reviews on GameTracker.'] as const,
   ['No encontramos la página que buscas. Explora el catálogo de videojuegos de GameTracker.', 'We could not find that page. Explore the GameTracker video game catalog.'] as const,
   ['Crear mi cuenta', 'Create my account'] as const,
-  ['Tu colección, tu ritmo, tus próximas aventuras.', 'Your collection, your pace, your next adventures.'] as const,
   ['Tu biblioteca', 'Your library'] as const,
   ['Todo lo que juegas, en orden.', 'Everything you play, in order.'] as const,
   ['Estados de juego', 'Game statuses'] as const,

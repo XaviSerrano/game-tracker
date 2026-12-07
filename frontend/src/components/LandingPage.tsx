@@ -187,7 +187,6 @@ export const LandingPage: FC<LandingPageProps> = ({ onDiscover, onGoRoadmap, onO
                   <ArrowRight className="size-4" aria-hidden="true" />
                 </a>
               </div>
-              <p className="mt-5 text-sm text-slate-400">{t('Tu colección, tu ritmo, tus próximas aventuras.')}</p>
             </div>
 
             <div className="relative isolate mx-auto w-full max-w-[38rem] lg:mx-0 lg:max-w-none">
