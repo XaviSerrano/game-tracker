@@ -4,6 +4,26 @@ import { apiFetch } from '../api.ts';
 
 const enabledStorageKey = (userId: string) => `gametracker:push-enabled:${userId}`;
 const tokenStorageKey = (userId: string) => `gametracker:push-token:${userId}`;
+const promptChoiceStorageKey = (userId: string) => `gametracker:push-prompt-choice:${userId}`;
+
+export type PushPromptChoice = 'allowed' | 'denied';
+
+export function getPushPromptChoice(userId: string): PushPromptChoice | null {
+  try {
+    const choice = localStorage.getItem(promptChoiceStorageKey(userId));
+    return choice === 'allowed' || choice === 'denied' ? choice : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setPushPromptChoice(userId: string, choice: PushPromptChoice): void {
+  try {
+    localStorage.setItem(promptChoiceStorageKey(userId), choice);
+  } catch {
+    // The prompt choice remains available for the current app session.
+  }
+}
 
 export function isPushEnabled(userId: string): boolean {
   try {

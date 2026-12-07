@@ -5,7 +5,6 @@ import {
   Game,
   UserGame,
   Review,
-  CustomList,
   User,
   GameStatus
 } from '../types.ts';
@@ -18,7 +17,6 @@ import {
   Clock,
   Calendar,
   CheckSquare,
-  ListPlus,
   Send,
   MessageSquare,
   ThumbsUp,
@@ -33,6 +31,7 @@ import {
   Gamepad2
 } from 'lucide-react';
 import { GameStatusIcon } from './GameStatusIcon.tsx';
+import { CustomListPicker } from './CustomListPicker.tsx';
 import { Breadcrumbs } from './Breadcrumbs.tsx';
 import { useLanguage } from '../i18n.tsx';
 import { useActionNotice } from './ActionNotice.tsx';
@@ -254,12 +253,8 @@ export const GameDetails: React.FC<GameDetailsProps> = ({
   const [storeLinks, setStoreLinks] = useState<Record<string, string>>({});
   const [userGame, setUserGame] = useState<UserGame | null>(null);
   const [reviews, setReviews] = useState<(Review & { author: User })[]>([]);
-  const [myLists, setMyLists] = useState<CustomList[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [listsWithGame, setListsWithGame] = useState<Set<string>>(new Set());
-  const [listMembership, setListMembership] = useState<Record<string, boolean>>({});
-  const [updatingListId, setUpdatingListId] = useState<string | null>(null);
   
   // Form states for library tracking
   const [status, setStatus] = useState<GameStatus | null>('WISHLIST');
@@ -382,15 +377,6 @@ export const GameDetails: React.FC<GameDetailsProps> = ({
           notice.error(t('No se pudo cargar tu biblioteca.'));
         }
 
-        const listsRes = await apiFetch(`/api/lists?userId=${currentUser.id}`, {
-          headers: {
-            'Authorization': `Bearer ${token}`
-          }
-        });
-        if (listsRes.ok) {
-          const listsData = await listsRes.json();
-          setMyLists(listsData);
-        }
       }
     } catch (err) {
       console.error(err);
@@ -584,124 +570,6 @@ export const GameDetails: React.FC<GameDetailsProps> = ({
       console.error(err);
     }
   };
-
-  const handleToggleList = async (listId: string) => {
-    setUpdatingListId(listId);
-
-    try {
-      const listRes = await apiFetch(`/api/lists/${listId}`, {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
-
-      if (!listRes.ok) {
-        throw new Error('No se pudo obtener la lista');
-      }
-
-      const listData = await listRes.json();
-
-      const activeIds = listData.games.map((g: Game) => g.igdbId);
-      const isCurrentlyInList = activeIds.includes(gameId);
-
-      const newGameIds = isCurrentlyInList
-        ? activeIds.filter((id: number) => id !== gameId)
-        : [...activeIds, gameId];
-
-      const updateRes = await apiFetch(`/api/lists/${listId}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          name: listData.name,
-          description: listData.description,
-          gameIds: newGameIds
-        })
-      });
-
-      if (!updateRes.ok) {
-        throw new Error('No se pudo actualizar la lista');
-      }
-
-      // Actualización optimista del estado visual
-      setListMembership(prev => ({
-        ...prev,
-        [listId]: !isCurrentlyInList
-      }));
-      notice.success(isCurrentlyInList ? t('Juego eliminado de la lista personalizada.') : t('Juego añadido a la lista personalizada.'));
-
-    } catch (err) {
-      console.error(err);
-      notice.error(t('No se pudo actualizar la lista personalizada.'));
-    } finally {
-      setUpdatingListId(null);
-    }
-  };
-
-  const loadListsWithGame = async () => {
-    const listsContainingGame = new Set<string>();
-
-    await Promise.all(
-      myLists.map(async (list) => {
-        try {
-          const res = await apiFetch(`/api/lists/${list.id}`, {
-            headers: {
-              'Authorization': `Bearer ${token}`
-            }
-          });
-
-          if (!res.ok) return;
-
-          const listData = await res.json();
-
-          const containsGame = listData.games.some(
-            (game: Game) => game.igdbId === gameId
-          );
-
-          if (containsGame) {
-            listsContainingGame.add(list.id);
-          }
-        } catch (err) {
-          console.error(`Error comprobando la lista ${list.id}:`, err);
-        }
-      })
-    );
-
-    setListsWithGame(listsContainingGame);
-  };
-
-  const loadListMembership = async () => {
-    const membership: Record<string, boolean> = {};
-
-    await Promise.all(
-      myLists.map(async (list) => {
-        try {
-          const res = await apiFetch(`/api/lists/${list.id}`, {
-            headers: {
-              'Authorization': `Bearer ${token}`
-            }
-          });
-
-          if (!res.ok) return;
-
-          const listData = await res.json();
-
-          const isInList = listData.games.some(
-            (game: Game) => game.igdbId === gameId
-          );
-
-          membership[list.id] = isInList;
-        } catch (err) {
-          console.error(`Error comprobando la lista ${list.id}:`, err);
-        }
-      })
-    );
-
-    setListMembership(membership);
-  };
-  
 
   const goToPreviousScreenshot = () => {
     if (screenshots.length === 0) return;
@@ -990,10 +858,7 @@ export const GameDetails: React.FC<GameDetailsProps> = ({
 
                 <button
                   type="button"
-                  onClick={async () => {
-                    setListModalOpen(true);
-                    await loadListMembership();
-                  }}
+                  onClick={() => setListModalOpen(true)}
                   title={t('Añadir a lista personalizada')}
                   aria-label={t('Añadir a lista personalizada')}
                   className="p-2 rounded-xl border border-slate-800 bg-[#07090e] text-slate-400 hover:text-indigo-400 hover:border-indigo-500/30 hover:bg-indigo-500/10 transition-all cursor-pointer flex items-center justify-center"
@@ -1436,72 +1301,13 @@ export const GameDetails: React.FC<GameDetailsProps> = ({
       )}
 
       {/* Add to Custom List modal */}
-      {listModalOpen && (
-        <Dialog label={t('Añadir a lista personalizada')} onClose={() => setListModalOpen(false)} closeOnBackdrop>
-          <div
-            className="w-full max-w-sm bg-[#0f121d] border border-slate-850 rounded-2xl p-5 space-y-3 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h4 className="font-bold text-slate-300 font-display text-sm flex items-center gap-1.5">
-                <ListPlus className="w-4 h-4 text-accent" /> {t('Añadir a lista personalizada')}
-              </h4>
-              <button
-                type="button"
-                onClick={() => setListModalOpen(false)}
-                aria-label={t('Cerrar')}
-                className="text-slate-500 hover:text-slate-300 transition cursor-pointer p-1"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {myLists.length === 0 ? (
-              <p className="text-xs text-slate-500 py-4 text-center">
-                {t('Todavía no tienes listas personalizadas creadas.')}
-              </p>
-            ) : (
-              <>
-                <p className="text-[11px] text-slate-500">
-                  {t('Agrega este juego a una de tus listas personalizadas existentes:')}
-                </p>
-                <div className="space-y-1.5 pt-1 max-h-64 overflow-y-auto">
-                {myLists.map(list => {
-                  const isInList = listMembership[list.id] === true;
-                  const isUpdating = updatingListId === list.id;
-
-                  return (
-                    <button
-                      key={list.id}
-                      onClick={() => handleToggleList(list.id)}
-                      disabled={isUpdating}
-                      className={`w-full text-left p-2.5 border rounded-xl text-xs font-medium transition cursor-pointer flex items-center justify-between ${
-                        isInList
-                          ? 'bg-accent/10 border-accent/30 text-accent'
-                          : 'bg-[#07090e] hover:bg-accent/10 border-slate-800 hover:border-accent/20 text-slate-300 hover:text-accent'
-                      }`}
-                    >
-                      <span>{list.name}</span>
-
-                      <span
-                        className={`text-[10px] font-normal ${
-                          isInList ? 'text-accent' : 'text-slate-500'
-                        }`}
-                      >
-                        {isUpdating
-                          ? t('Actualizando...')
-                          : isInList
-                            ? `✓ ${t('Añadido')}`
-                            : `${t('Añadir')} +`}
-                      </span>
-                    </button>
-                  );
-                })}
-                </div>
-              </>
-            )}
-          </div>
-        </Dialog>
+      {listModalOpen && game && currentUser && token && (
+        <CustomListPicker
+          game={game}
+          userId={currentUser.id}
+          token={token}
+          onClose={() => setListModalOpen(false)}
+        />
       )}
         {fullscreenScreenshot !== null && (
           <Dialog label={t('Imágenes del juego')} onClose={() => setFullscreenScreenshot(null)} closeOnBackdrop>

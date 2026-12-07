@@ -12,7 +12,8 @@ import {
   User as UserIcon,
   LogOut,
   Search,
-  Map
+  Map,
+  Bell
 } from 'lucide-react';
 
 import { User } from './types.ts';
@@ -22,10 +23,11 @@ import { LandingPage } from './components/LandingPage.tsx';
 import { useLanguage } from './i18n.tsx';
 import { LanguageSelector } from './components/LanguageSelector.tsx';
 import { Dialog } from './components/Dialog.tsx';
+import { useActionNotice } from './components/ActionNotice.tsx';
 import { HeroCarousel } from './components/HeroCarousel.tsx';
 import { LegalPage, type LegalPageKind } from './components/LegalPage.tsx';
 import { Roadmap } from './components/Roadmap.tsx';
-import { clearPushLocalState, disablePushForUser, enablePushForUser, isPushEnabled, setPushEnabled } from './lib/pushNotifications.ts';
+import { clearPushLocalState, disablePushForUser, enablePushForUser, getPushPromptChoice, isPushEnabled, setPushEnabled, setPushPromptChoice } from './lib/pushNotifications.ts';
 
 const Onboarding = lazy(() => import('./components/Onboarding.tsx').then(m => ({ default: m.Onboarding })));
 const HomeFeed = lazy(() => import('./components/HomeFeed.tsx').then(m => ({ default: m.HomeFeed })));
@@ -49,6 +51,7 @@ const SECTION_PATHS: Record<MainTab, string> = {
 
 export default function App() {
   const { t, language } = useLanguage();
+  const notice = useActionNotice();
   const reducedMotion = useReducedMotion();
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
@@ -56,6 +59,8 @@ export default function App() {
   const [allUsers, setAllUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [pendingPushFollowerId, setPendingPushFollowerId] = useState<string | null>(null);
+  const [pushPromptOpen, setPushPromptOpen] = useState(false);
+  const [pushPromptBusy, setPushPromptBusy] = useState(false);
   const [pathname, setPathname] = useState(() =>
     typeof window !== 'undefined' ? window.location.pathname : '/'
   );
@@ -121,6 +126,18 @@ export default function App() {
       .catch(error => console.error('Unable to refresh push registration:', error));
     return () => { active = false; };
   }, [currentUser?.id, language]);
+
+  useEffect(() => {
+    if (!currentUser || !Capacitor.isNativePlatform()) {
+      setPushPromptOpen(false);
+      return;
+    }
+    if (isPushEnabled(currentUser.id) || getPushPromptChoice(currentUser.id)) {
+      setPushPromptOpen(false);
+      return;
+    }
+    setPushPromptOpen(true);
+  }, [currentUser?.id]);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
@@ -318,6 +335,28 @@ export default function App() {
       console.error('Logout request failed:', err);
     }
     clearLocalSession();
+  };
+
+  const handlePushPromptChoice = async (choice: 'allowed' | 'denied') => {
+    if (!currentUser || pushPromptBusy) return;
+    setPushPromptChoice(currentUser.id, choice);
+    if (choice === 'denied') {
+      setPushPromptOpen(false);
+      return;
+    }
+
+    setPushPromptBusy(true);
+    try {
+      const enabled = await enablePushForUser(currentUser.id, language, true);
+      if (enabled) notice.success(t('Notificaciones activadas en este dispositivo.'));
+      else notice.error(t('No se concedió permiso para mostrar notificaciones.'));
+    } catch (error) {
+      console.error('Unable to enable push notifications from the first-run prompt:', error);
+      notice.error(t('No se pudo actualizar la configuración de notificaciones.'));
+    } finally {
+      setPushPromptBusy(false);
+      setPushPromptOpen(false);
+    }
   };
 
   const handleNavigation = (tab: MainTab) => {
@@ -714,6 +753,37 @@ export default function App() {
 
   return (
     <div className="min-h-screen text-slate-200 flex flex-col font-sans">
+
+      {pushPromptOpen && currentUser && Capacitor.isNativePlatform() && (
+        <Dialog label={t('Notificaciones push')} onClose={() => {}}>
+          <section aria-labelledby="push-first-run-title" className="w-full max-w-md rounded-2xl border border-slate-700 bg-[#10141d] p-6 shadow-2xl shadow-black/40 sm:p-7">
+            <div className="mb-5 grid size-11 place-items-center rounded-xl border border-accent/25 bg-accent/10 text-accent">
+              <Bell aria-hidden="true" className="size-5" />
+            </div>
+            <h2 id="push-first-run-title" className="text-xl font-bold text-white">{t('¿Quieres recibir notificaciones?')}</h2>
+            <p className="mt-2 text-sm leading-relaxed text-slate-300">{t('Te avisaremos cuando alguien empiece a seguirte. Puedes activar las notificaciones más adelante desde tu perfil.')}</p>
+            <div className="mt-6 grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                disabled={pushPromptBusy}
+                onClick={() => void handlePushPromptChoice('denied')}
+                className="inline-flex min-h-11 items-center justify-center rounded-lg border border-slate-700 px-4 text-sm font-semibold text-slate-300 transition hover:border-slate-500 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
+              >
+                {t('Denegar')}
+              </button>
+              <button
+                type="button"
+                disabled={pushPromptBusy}
+                onClick={() => void handlePushPromptChoice('allowed')}
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-sm font-bold text-on-accent transition hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
+              >
+                <Bell aria-hidden="true" className="size-4" />
+                {t(pushPromptBusy ? 'Activando...' : 'Permitir')}
+              </button>
+            </div>
+          </section>
+        </Dialog>
+      )}
       
       {/* 1. TOP HEADER (mismo formato que la landing) */}
       <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-[#0b0d12]/95 backdrop-blur-md">

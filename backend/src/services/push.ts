@@ -75,7 +75,7 @@ export async function sendNewFollowerPushes(
         },
         android: {
           priority: 'high',
-          notification: { channelId: 'followers' }
+          notification: { channelId: 'followers', icon: 'ic_stat_gametracker', color: '#34D399' }
         }
       });
 
