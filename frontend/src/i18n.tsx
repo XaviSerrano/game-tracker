@@ -765,6 +765,7 @@ const translations: Record<string, string> = Object.fromEntries([
   ['Tu biblioteca gamer, a tu manera.', 'Your gaming library, your way.'] as const,
   ['Aventura', 'Adventure'] as const,
   ['Estrategia', 'Strategy'] as const,
+  ['Conecta tus plataformas', 'Connect your platforms'] as const
 ]);
 const spanishTranslations = Object.fromEntries(
   Object.entries(translations).map(([spanish, english]) => [english, spanish])

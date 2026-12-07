@@ -538,7 +538,7 @@ export default function App() {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="text-center space-y-3">
-          <img src="/logo/emerald/new_logo_emerald-256.png" alt="" aria-hidden="true" className="mx-auto size-20 animate-bounce object-contain" />
+          <img src="/logo/emerald/new_logo_emerald-256.png" alt="" aria-hidden="true" className="mx-auto size-14 animate-bounce object-contain sm:size-16" />
           <p className="text-xs text-slate-500 font-mono tracking-widest animate-pulse">{t('CARGANDO GAMETRACKER...')}</p>
         </div>
       </div>
