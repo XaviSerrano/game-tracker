@@ -558,7 +558,7 @@ export default function App() {
           />
         ) : (
           <>
-            <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-slate-850 bg-[#0f121d]/95 px-4 py-3 backdrop-blur md:px-8">
+            <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-slate-850 bg-[#0f121d]/95 px-4 py-3 pt-[calc(0.75rem+env(safe-area-inset-top))] backdrop-blur md:px-8">
               <a
                 href="/"
                 onClick={(event) => {
@@ -786,7 +786,7 @@ export default function App() {
       )}
       
       {/* 1. TOP HEADER (mismo formato que la landing) */}
-      <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-[#0b0d12]/95 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-[#0b0d12]/95 pt-[env(safe-area-inset-top)] backdrop-blur-md">
         <div className="mx-auto grid min-h-16 w-full max-w-[86rem] grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 sm:gap-4 sm:px-6 md:grid-cols-[minmax(0,1fr)_auto] md:px-0 lg:grid-cols-[auto_minmax(0,1fr)_auto] lg:px-0">
           <a
             href="/"

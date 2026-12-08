@@ -68,6 +68,9 @@ test('API client retries transient failures and never hands HTML or raw network 
   const server = await createServer({ configFile: false, server: { middlewareMode: true }, appType: 'custom' });
   try {
     const { apiFetch, ApiError, API_ERROR_MESSAGES, userErrorMessage } = await server.ssrLoadModule('/src/api.ts');
+    // @capacitor/core is cached between tests: the previous test left it in native mode.
+    const { Capacitor } = await server.ssrLoadModule('@capacitor/core');
+    Capacitor.isNativePlatform = () => false;
     const htmlPage = status => new Response('<!DOCTYPE html><html>Service Unavailable</html>', { status, headers: { 'Content-Type': 'text/html' } });
 
     // A read that meets Render's HTML 503 page is retried and then succeeds.
