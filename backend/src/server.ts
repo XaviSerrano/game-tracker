@@ -12,6 +12,32 @@ import { translateText } from './services/translate.ts';
 import type { Activity, ActivityType, User, UserGame, CustomList, Review, Game, GameStatus, RoadmapSuggestionStatus } from '../../shared/types.ts';
 
 const app = express();
+
+// Express 4 does not catch promises rejected by async handlers. Without this, one failing
+// database or IGDB call left the request hanging and, on Node 22, crashed the whole process,
+// so every client got Render's HTML error page until the service restarted.
+type RouteHandler = (req: express.Request, res: express.Response, next: express.NextFunction) => unknown;
+const forwardAsyncErrors = (handler: RouteHandler): RouteHandler =>
+  function asyncSafeHandler(req, res, next) {
+    try {
+      const result = handler(req, res, next);
+      if (result && typeof (result as Promise<unknown>).then === 'function') {
+        (result as Promise<unknown>).catch(next);
+      }
+    } catch (error) {
+      next(error);
+    }
+  };
+for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
+  const register = app[method].bind(app) as (...args: unknown[]) => unknown;
+  (app as unknown as Record<string, unknown>)[method] = (...args: unknown[]) => {
+    // app.get('setting') reads a setting: leave single-argument calls untouched.
+    if (args.length < 2) return register(...args);
+    return register(...args.map(arg =>
+      typeof arg === 'function' && arg.length < 4 ? forwardAsyncErrors(arg as RouteHandler) : arg
+    ));
+  };
+}
 const googleAuthClient = new OAuth2Client();
 const PORT = parseInt(process.env.PORT || '3001', 10);
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
@@ -1779,155 +1805,220 @@ app.post('/api/reviews/:id/like', authenticate, async (req: AuthenticatedRequest
 
 // --- ENDPOINTS DE LISTAS PERSONALIZADAS ---
 
-// Listas públicas, opcionalmente filtradas por creador.
-app.get(
-  '/api/lists',
-  async (req, res) => {
+const MAX_LIST_NAME_LENGTH = 80;
+const MAX_LIST_DESCRIPTION_LENGTH = 500;
+const MAX_LIST_GAMES = 500;
+const LIST_GAME_UNAVAILABLE_ERROR = 'No se pudo obtener la información de uno de los juegos. Inténtalo de nuevo en unos segundos.';
+
+const parseGameId = (value: unknown): number | null => {
+  const id = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+};
+
+const parseGameIdList = (value: unknown): number[] | null => {
+  if (!Array.isArray(value) || value.length > MAX_LIST_GAMES) return null;
+  const ids: number[] = [];
+  for (const entry of value) {
+    const id = parseGameId(entry);
+    if (id === null) return null;
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return ids;
+};
+
+// customListItems references games(igdbId), so a game picked from the IGDB search must be
+// stored locally before it is attached to a list. Returns the ids that are now stored.
+async function ensureGamesStored(gameIds: number[]): Promise<Set<number>> {
+  const stored = new Set<number>();
+  for (let index = 0; index < gameIds.length; index += 4) {
+    await Promise.all(gameIds.slice(index, index + 4).map(async gameId => {
+      if (await db.getGame(gameId)) {
+        stored.add(gameId);
+        return;
+      }
+      const game = await IgdbService.getGameDetails(gameId);
+      if (game) {
+        await db.saveGame(game);
+        stored.add(gameId);
+      }
+    }));
+  }
+  return stored;
+}
+
+async function loadListGames(gameIds: number[]): Promise<Game[]> {
+  const games = (await Promise.all(gameIds.map(async gameId => {
+    const local = await db.getGame(gameId);
+    if (local) return local;
     try {
-      const userId = typeof req.query.userId === 'string' ? req.query.userId : undefined;
-      const lists = await db.getLists(userId);
-
-      const fullLists = await Promise.all(
-        lists.map(async (list) => {
-          const author = await db.getUser(list.userId);
-          const gameIds = await db.getListItems(list.id);
-
-          const games = (
-            await Promise.all(
-              gameIds.map(async (gameId) => {
-                let game = await db.getGame(gameId);
-
-                if (!game) {
-                  game = await IgdbService.getGameDetails(gameId);
-
-                  if (game) {
-                    await db.saveGame(game);
-                  }
-                }
-
-                return game;
-              })
-            )
-          ).filter(Boolean);
-
-          return {
-            ...list,
-            author: toPublicUser(author),
-            games
-          };
-        })
-      );
-      const enrichedGames = await IgdbService.withGameDurations(fullLists.flatMap(list => list.games));
-      const enrichedById = new Map(enrichedGames.map(game => [game.igdbId, game]));
-      res.json(fullLists.map(list => ({
-        ...list,
-        games: list.games.map(game => enrichedById.get(game.igdbId) || game)
-      })));
+      const game = await IgdbService.getGameDetails(gameId);
+      if (game) await db.saveGame(game);
+      return game;
     } catch (error) {
-      console.error('Error obteniendo las listas:', error);
-
-      res.status(500).json({
-        error: 'No se pudieron cargar las listas.'
-      });
+      console.warn(`No se pudo recuperar el juego ${gameId} de una lista:`, error);
+      return null;
     }
+  }))).filter((game): game is Game => Boolean(game));
+
+  try {
+    return await IgdbService.withGameDurations(games);
+  } catch (error) {
+    console.warn('No se pudieron añadir las duraciones a la lista:', error);
+    return games;
   }
-);
+}
 
-// Actualizar lista
-app.put('/api/lists/:id', authenticate, async (req: AuthenticatedRequest, res) => {
-  const user = req.currUser!;
-  const listId = req.params.id;
-  const { name, description, gameIds } = req.body;
+async function serializeList(list: CustomList) {
+  const [author, gameIds] = await Promise.all([db.getUser(list.userId), db.getListItems(list.id)]);
+  return {
+    ...list,
+    author: toPublicUser(author),
+    // gameIds is the source of truth for membership; games may omit an entry IGDB could not return.
+    gameIds,
+    games: await loadListGames(gameIds)
+  };
+}
 
-  const list = await db.getList(listId);
-
+async function getOwnedList(req: AuthenticatedRequest, res: express.Response): Promise<CustomList | null> {
+  const list = await db.getList(req.params.id);
   if (!list) {
-    return res.status(404).json({ error: 'Lista no encontrada.' });
+    res.status(404).json({ error: 'Lista no encontrada.' });
+    return null;
   }
-
-  if (list.userId !== user.id) {
-    return res.status(403).json({
-      error: 'No tienes permiso para editar esta lista.'
-    });
+  if (list.userId !== req.currUser!.id) {
+    res.status(403).json({ error: 'No tienes permiso para editar esta lista.' });
+    return null;
   }
+  return list;
+}
 
-  const updatedList = await db.updateList(listId, {
-    name: name !== undefined ? name : list.name,
-    description: description !== undefined
-      ? description
-      : list.description
-  });
-
-  if (gameIds && Array.isArray(gameIds)) {
-    await db.saveListItems(
-      listId,
-      gameIds.map(id => parseInt(id))
-    );
+// Listas públicas, opcionalmente filtradas por creador.
+app.get('/api/lists', async (req, res) => {
+  try {
+    const userId = typeof req.query.userId === 'string' ? req.query.userId : undefined;
+    const lists = await db.getLists(userId);
+    res.json(await Promise.all(lists.map(serializeList)));
+  } catch (error) {
+    console.error('Error obteniendo las listas:', error);
+    res.status(500).json({ error: 'No se pudieron cargar las listas.' });
   }
-
-  res.json(updatedList);
 });
 
 // Detalle público de lista.
 app.get('/api/lists/:id', async (req, res) => {
   const list = await db.getList(req.params.id);
   if (!list) return res.status(404).json({ error: 'Lista no encontrada' });
-  const author = await db.getUser(list.userId);
-  const gameIds = await db.getListItems(list.id);
-  const games = (await Promise.all(gameIds.map(async (gId) => {
-    let game = await db.getGame(gId);
-    if (!game) {
-      game = await IgdbService.getGameDetails(gId);
-      if (game) {
-        await db.saveGame(game);
-      }
-    }
-    return game;
-  }))).filter(Boolean);
-
-  const enrichedGames = await IgdbService.withGameDurations(games);
-
-  res.json({
-    ...list,
-    author: toPublicUser(author),
-    games: enrichedGames
-  });
+  res.json(await serializeList(list));
 });
 
-// Crear lista
+// Crear lista (con sus juegos iniciales en una sola transacción).
 app.post('/api/lists', authenticate, async (req: AuthenticatedRequest, res) => {
   const user = req.currUser!;
-  const { name, description, gameIds } = req.body;
+  const { name, description, gameIds } = req.body ?? {};
 
-  if (!name) {
+  const trimmedName = typeof name === 'string' ? name.trim() : '';
+  if (!trimmedName) {
     return res.status(400).json({ error: 'El nombre de la lista es obligatorio.' });
   }
-
-  const listId = `list_${Date.now()}`;
-  const newList: CustomList = {
-    id: listId,
-    userId: user.id,
-    name,
-    description: description || '',
-    createdAt: new Date().toISOString()
-  };
-
-  await db.createList(newList);
-
-  if (gameIds && Array.isArray(gameIds)) {
-    await db.saveListItems(listId, gameIds.map(id => parseInt(id)));
+  if (trimmedName.length > MAX_LIST_NAME_LENGTH) {
+    return res.status(400).json({ error: 'El nombre de la lista es demasiado largo.' });
+  }
+  if (description !== undefined && (typeof description !== 'string' || description.length > MAX_LIST_DESCRIPTION_LENGTH)) {
+    return res.status(400).json({ error: 'La descripción de la lista no es válida.' });
+  }
+  const ids = gameIds === undefined ? [] : parseGameIdList(gameIds);
+  if (!ids) {
+    return res.status(400).json({ error: 'La lista de juegos no es válida.' });
   }
 
-  // Register activity
-  await db.addActivity({
-    id: `act_${Date.now()}`,
-    userId: user.id,
-    type: 'LIST_CREATED',
-    details: `creó la lista '${name}' 📁`,
-    createdAt: new Date().toISOString()
-  });
+  const stored = await ensureGamesStored(ids);
+  if (stored.size !== ids.length) {
+    return res.status(503).json({ error: LIST_GAME_UNAVAILABLE_ERROR });
+  }
 
-  res.json(newList);
+  const newList: CustomList = {
+    id: `list_${crypto.randomUUID()}`,
+    userId: user.id,
+    name: trimmedName,
+    description: typeof description === 'string' ? description.trim() : '',
+    createdAt: new Date().toISOString()
+  };
+  await db.createListWithItems(newList, ids);
+
+  // The list is already saved: a failed activity entry must not turn it into an error.
+  try {
+    await db.addActivity({
+      id: `act_${crypto.randomUUID()}`,
+      userId: user.id,
+      type: 'LIST_CREATED',
+      details: `creó la lista '${trimmedName}' 📁`,
+      createdAt: new Date().toISOString()
+    });
+  } catch (error) {
+    console.error('No se pudo registrar la actividad de la lista creada:', error);
+  }
+
+  res.status(201).json(await serializeList(newList));
+});
+
+// Actualizar lista
+app.put('/api/lists/:id', authenticate, async (req: AuthenticatedRequest, res) => {
+  const list = await getOwnedList(req, res);
+  if (!list) return;
+  const { name, description, gameIds } = req.body ?? {};
+
+  if (name !== undefined && (typeof name !== 'string' || !name.trim() || name.trim().length > MAX_LIST_NAME_LENGTH)) {
+    return res.status(400).json({ error: 'El nombre de la lista no es válido.' });
+  }
+  if (description !== undefined && (typeof description !== 'string' || description.length > MAX_LIST_DESCRIPTION_LENGTH)) {
+    return res.status(400).json({ error: 'La descripción de la lista no es válida.' });
+  }
+  const ids = gameIds === undefined ? undefined : parseGameIdList(gameIds);
+  if (ids === null) {
+    return res.status(400).json({ error: 'La lista de juegos no es válida.' });
+  }
+  if (ids) {
+    const stored = await ensureGamesStored(ids);
+    if (stored.size !== ids.length) {
+      return res.status(503).json({ error: LIST_GAME_UNAVAILABLE_ERROR });
+    }
+  }
+
+  const updatedList = await db.updateList(list.id, {
+    name: typeof name === 'string' ? name.trim() : list.name,
+    description: typeof description === 'string' ? description.trim() : list.description
+  });
+  if (!updatedList) return res.status(404).json({ error: 'Lista no encontrada.' });
+  if (ids) await db.saveListItems(list.id, ids);
+
+  res.json({ ...updatedList, gameIds: await db.getListItems(list.id) });
+});
+
+// Añadir un juego a una lista. Es idempotente: repetirlo no duplica el juego.
+app.post('/api/lists/:id/games', authenticate, async (req: AuthenticatedRequest, res) => {
+  const list = await getOwnedList(req, res);
+  if (!list) return;
+  const gameId = parseGameId(req.body?.gameId);
+  if (gameId === null) return res.status(400).json({ error: 'El juego no es válido.' });
+
+  const stored = await ensureGamesStored([gameId]);
+  if (!stored.has(gameId)) return res.status(503).json({ error: LIST_GAME_UNAVAILABLE_ERROR });
+
+  await db.addListItem(list.id, gameId);
+  res.json({ listId: list.id, gameIds: await db.getListItems(list.id) });
+});
+
+// Quitar un juego de una lista. Es idempotente: quitar uno que no está no falla.
+app.delete('/api/lists/:id/games/:gameId', authenticate, async (req: AuthenticatedRequest, res) => {
+  const list = await getOwnedList(req, res);
+  if (!list) return;
+  const gameId = parseGameId(req.params.gameId);
+  if (gameId === null) return res.status(400).json({ error: 'El juego no es válido.' });
+
+  await db.removeListItem(list.id, gameId);
+  res.json({ listId: list.id, gameIds: await db.getListItems(list.id) });
 });
 
 // Eliminar lista
@@ -1959,6 +2050,29 @@ app.get('/api/users/:id/stats', async (req, res) => {
       error: 'No se pudieron calcular las estadísticas.'
     });
   }
+});
+
+// Unknown API routes answer JSON so clients never try to parse an HTML page.
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'Ruta no encontrada.' });
+});
+
+// Last-resort error handler: always JSON, never the default HTML stack page.
+app.use((error: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (res.headersSent) return next(error);
+  const type = (error as { type?: string } | null)?.type;
+  if (type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'La petición no es válida.' });
+  }
+  if (type === 'entity.too.large') {
+    return res.status(413).json({ error: 'La petición es demasiado grande.' });
+  }
+  console.error(`❌ Error no controlado en ${req.method} ${req.path}:`, error);
+  res.status(500).json({ error: 'Ha ocurrido un error inesperado. Inténtalo de nuevo.' });
+});
+
+process.on('unhandledRejection', reason => {
+  console.error('❌ Promesa rechazada sin controlar:', reason);
 });
 
 async function startServer() {

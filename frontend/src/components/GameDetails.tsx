@@ -1,4 +1,4 @@
-import { apiFetch } from '../api.ts';
+import { apiFetch, userErrorMessage } from '../api.ts';
 import React, { useState, useEffect, useRef } from 'react';
 
 import {
@@ -476,7 +476,7 @@ export const GameDetails: React.FC<GameDetailsProps> = ({
       setIsInWishlist(data.isInWishlist);
       notice.success(successMessage);
     } catch (err: any) {
-      notice.error(t(err instanceof Error ? err.message : 'No se pudo guardar el estado. Inténtalo de nuevo.'));
+      notice.error(t(userErrorMessage(err, 'No se pudo guardar el estado. Inténtalo de nuevo.')));
     }
   };
 
@@ -511,7 +511,7 @@ export const GameDetails: React.FC<GameDetailsProps> = ({
       if (saveData.userGame) setStatus(saveData.userGame.status);
       notice.success(isInWishlist ? t('Juego removido de tu wishlist.') : t('¡Juego añadido a tu wishlist!'));
     } catch (err: any) {
-      notice.error(t(err instanceof Error ? err.message : 'No se pudo actualizar la wishlist.'));
+      notice.error(t(userErrorMessage(err, 'No se pudo actualizar la wishlist.')));
     } finally {
       setSavingWishlist(false);
     }
@@ -544,7 +544,7 @@ export const GameDetails: React.FC<GameDetailsProps> = ({
       void fetchGameData();
     } catch (err) {
       console.error(err);
-      notice.error(t(err instanceof Error ? err.message : 'No se pudo publicar la reseña.'));
+      notice.error(t(userErrorMessage(err, 'No se pudo publicar la reseña.')));
     }
   };
 

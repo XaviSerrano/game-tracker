@@ -1,4 +1,4 @@
-import { apiFetch } from '../api.ts';
+import { apiFetch, userErrorMessage } from '../api.ts';
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Compass, Eye, EyeOff, KeyRound, LogIn, Mail, UserPlus } from 'lucide-react';
 import { User } from '../types.ts';
@@ -132,7 +132,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onLogin, onGoHome, initi
       }
       onLogin(data.user);
     } catch (err: any) {
-      setError(err.message);
+      setError(userErrorMessage(err, 'No se pudo completar la solicitud. Inténtalo de nuevo.'));
     } finally {
       setLoading(false);
     }
@@ -151,7 +151,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onLogin, onGoHome, initi
       if (!res.ok) throw new Error(data.error || 'No se pudo iniciar sesión con Google.');
       onLogin(data.user);
     } catch (err: any) {
-      setError(err.message);
+      setError(userErrorMessage(err, 'No se pudo completar la solicitud. Inténtalo de nuevo.'));
     } finally {
       setLoading(false);
     }
@@ -185,7 +185,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onLogin, onGoHome, initi
       }
       onLogin(data.user);
     } catch (err: any) {
-      setError(err.message);
+      setError(userErrorMessage(err, 'No se pudo completar la solicitud. Inténtalo de nuevo.'));
     } finally {
       setLoading(false);
     }
@@ -217,7 +217,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onLogin, onGoHome, initi
       setInfoMessage(t(data.message || 'Te hemos enviado instrucciones para restablecer la contraseña.'));
       setDebugResetUrl(typeof data.debugResetUrl === 'string' ? data.debugResetUrl : null);
     } catch (err: any) {
-      setError(err.message);
+      setError(userErrorMessage(err, 'No se pudo completar la solicitud. Inténtalo de nuevo.'));
     } finally {
       setLoading(false);
     }
@@ -259,7 +259,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onLogin, onGoHome, initi
       window.history.replaceState({}, '', url.toString());
       onLogin(data.user);
     } catch (err: any) {
-      setError(err.message);
+      setError(userErrorMessage(err, 'No se pudo completar la solicitud. Inténtalo de nuevo.'));
     } finally {
       setLoading(false);
     }

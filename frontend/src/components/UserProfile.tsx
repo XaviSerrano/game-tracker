@@ -1,4 +1,4 @@
-import { apiFetch } from '../api.ts';
+import { apiFetch, userErrorMessage } from '../api.ts';
 import React, { useState, useEffect } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { User, Review, Game, CustomList } from '../types.ts';
@@ -128,7 +128,7 @@ export const UserProfile: React.FC<UserProfileProps> = ({
         if (active) setAccountAuthMethods(methods);
       })
       .catch(error => {
-        if (active) setDeleteError(t(error instanceof Error ? error.message : 'No se pudieron consultar los métodos de acceso.'));
+        if (active) setDeleteError(t(userErrorMessage(error, 'No se pudieron consultar los métodos de acceso.')));
       })
       .finally(() => { if (active) setAuthMethodsLoading(false); });
     return () => { active = false; };
@@ -281,7 +281,7 @@ const startSteamConnect = async () => {
     if (!response.ok || typeof data.url !== 'string') throw new Error(data.error || 'No se pudo iniciar la conexión con Steam.');
     window.location.assign(data.url);
   } catch (error) {
-    notice.error(t(error instanceof Error ? error.message : 'No se pudo iniciar la conexión con Steam.'));
+    notice.error(t(userErrorMessage(error, 'No se pudo iniciar la conexión con Steam.')));
     setSteamBusy(false);
   }
 };
@@ -300,7 +300,7 @@ const importSteamLibrary = async () => {
       .replace('{wishlist}', String(data.wishlist)).replace('{unmatched}', String(data.unmatched)));
     notice.success(t('Biblioteca de Steam sincronizada.'));
   } catch (error) {
-    notice.error(t(error instanceof Error ? error.message : 'No se pudo importar la biblioteca de Steam.'));
+    notice.error(t(userErrorMessage(error, 'No se pudo importar la biblioteca de Steam.')));
   } finally {
     setSteamBusy(false);
   }
@@ -315,7 +315,7 @@ const disconnectSteam = async () => {
     setSteamResult('');
     notice.success(t('Cuenta de Steam desconectada.'));
   } catch (error) {
-    notice.error(t(error instanceof Error ? error.message : 'No se pudo desconectar Steam.'));
+    notice.error(t(userErrorMessage(error, 'No se pudo desconectar Steam.')));
   } finally {
     setSteamBusy(false);
   }
@@ -337,7 +337,7 @@ const connectPlayStationAccount = async (event: React.FormEvent) => {
     setPlayStationDialogOpen(false);
     notice.success(t('Cuenta de PlayStation conectada.'));
   } catch (error) {
-    notice.error(t(error instanceof Error ? error.message : 'No se pudo conectar PlayStation.'));
+    notice.error(t(userErrorMessage(error, 'No se pudo conectar PlayStation.')));
   } finally {
     setPlayStationBusy(false);
   }
@@ -363,7 +363,7 @@ const importPlayStationLibrary = async () => {
     await fetchProfileData();
     notice.success(t('Biblioteca de PlayStation sincronizada.'));
   } catch (error) {
-    notice.error(t(error instanceof Error ? error.message : 'No se pudo sincronizar la biblioteca de PlayStation.'));
+    notice.error(t(userErrorMessage(error, 'No se pudo sincronizar la biblioteca de PlayStation.')));
   } finally {
     setPlayStationBusy(false);
   }
@@ -378,7 +378,7 @@ const disconnectPlayStation = async () => {
     setPlayStationResult('');
     notice.success(t('Cuenta de PlayStation desconectada.'));
   } catch (error) {
-    notice.error(t(error instanceof Error ? error.message : 'No se pudo desconectar PlayStation.'));
+    notice.error(t(userErrorMessage(error, 'No se pudo desconectar PlayStation.')));
   } finally {
     setPlayStationBusy(false);
   }
@@ -394,7 +394,7 @@ const startXboxConnect = async () => {
     if (!response.ok || typeof data.url !== 'string') throw new Error(data.error || 'No se pudo iniciar la conexión con Xbox.');
     window.location.assign(data.url);
   } catch (error) {
-    notice.error(t(error instanceof Error ? error.message : 'No se pudo iniciar la conexión con Xbox.'));
+    notice.error(t(userErrorMessage(error, 'No se pudo iniciar la conexión con Xbox.')));
     setXboxBusy(false);
   }
 };
@@ -419,7 +419,7 @@ const importXboxLibrary = async () => {
     if (typeof data.warning === 'string') setXboxResult(current => `${current} · ${t(data.warning)}`);
     notice.success(t('Biblioteca de Xbox sincronizada.'));
   } catch (error) {
-    notice.error(t(error instanceof Error ? error.message : 'No se pudo sincronizar la biblioteca de Xbox.'));
+    notice.error(t(userErrorMessage(error, 'No se pudo sincronizar la biblioteca de Xbox.')));
   } finally {
     setXboxBusy(false);
   }
@@ -435,7 +435,7 @@ const disconnectXbox = async () => {
     setXboxResult('');
     notice.success(t('Cuenta de Xbox desconectada.'));
   } catch (error) {
-    notice.error(t(error instanceof Error ? error.message : 'No se pudo desconectar Xbox.'));
+    notice.error(t(userErrorMessage(error, 'No se pudo desconectar Xbox.')));
   } finally {
     setXboxBusy(false);
   }
@@ -460,7 +460,7 @@ useEffect(() => {
       setFavoriteResults(Array.isArray(data?.items) ? data.items : []);
       setFavoriteError('');
     } catch (error) {
-      if (!controller.signal.aborted) setFavoriteError(error instanceof Error ? error.message : 'Error al buscar juegos.');
+      if (!controller.signal.aborted) setFavoriteError(userErrorMessage(error, 'Error al buscar juegos.'));
     } finally {
       if (!controller.signal.aborted) setFavoriteSearchLoading(false);
     }
@@ -482,7 +482,7 @@ const saveFavoriteGames = async (nextGames: Game[]) => {
     setFavoriteGames(Array.isArray(data) ? data : nextGames);
     notice.success(t('Juegos favoritos actualizados.'));
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'No se pudieron guardar los favoritos.';
+    const message = userErrorMessage(error, 'No se pudieron guardar los favoritos.');
     setFavoriteError(message);
     notice.error(t(message));
   } finally {
@@ -721,7 +721,7 @@ try {
   setIsEditing(false);
   notice.success(t('¡Perfil guardado!'));
 } catch (err: any) {
-  notice.error(t(err instanceof Error ? err.message : 'No se pudo guardar el perfil.'));
+  notice.error(t(userErrorMessage(err, 'No se pudo guardar el perfil.')));
 }
 
 };
@@ -748,7 +748,7 @@ const handleDeleteAccount = async (event: React.FormEvent) => {
     onAccountDeleted();
   } catch (error) {
     console.error('Account deletion failed:', error);
-    notice.error(t(error instanceof Error ? error.message : 'No se pudo eliminar la cuenta. Inténtalo de nuevo.'));
+    notice.error(t(userErrorMessage(error, 'No se pudo eliminar la cuenta. Inténtalo de nuevo.')));
       setDeleteGoogleCredential('');
   } finally {
     setDeleting(false);

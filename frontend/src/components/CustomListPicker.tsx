@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ListPlus, LoaderCircle, Plus, X } from 'lucide-react';
-import { apiFetch } from '../api.ts';
+import { ListPlus, LoaderCircle, Plus, RefreshCw, X } from 'lucide-react';
+import { apiFetch, userErrorMessage } from '../api.ts';
 import type { CustomList, Game } from '../types.ts';
 import { useLanguage } from '../i18n.tsx';
 import { Dialog } from './Dialog.tsx';
@@ -14,6 +14,11 @@ interface CustomListPickerProps {
   onMembershipChange?: (gameId: number, isInAnyList: boolean) => void;
 }
 
+function listContains(list: { games?: Game[]; gameIds?: number[] }, igdbId: number): boolean {
+  if (Array.isArray(list.gameIds)) return list.gameIds.includes(igdbId);
+  return Array.isArray(list.games) && list.games.some(entry => entry.igdbId === igdbId);
+}
+
 export function CustomListPicker({ game, userId, token, onClose, onMembershipChange }: CustomListPickerProps) {
   const { t } = useLanguage();
   const notice = useActionNotice();
@@ -25,57 +30,65 @@ export function CustomListPicker({ game, userId, token, onClose, onMembershipCha
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [newListName, setNewListName] = useState('');
   const [creatingList, setCreatingList] = useState(false);
-  const loadingLists = Boolean(game && loadedRequestKey !== `${userId}:${game.igdbId}`);
+  const [reloadToken, setReloadToken] = useState(0);
+  const loadingLists = Boolean(game && loadedRequestKey !== `${userId}:${game.igdbId}:${reloadToken}`);
 
   useEffect(() => {
     if (!game) return;
-    let cancelled = false;
-    const requestKey = `${userId}:${game.igdbId}`;
+    const controller = new AbortController();
+    const requestKey = `${userId}:${game.igdbId}:${reloadToken}`;
     setLoadError(false);
     const load = async () => {
       try {
-        const response = await apiFetch(`/api/lists?userId=${userId}`, { headers: { Authorization: `Bearer ${token}` } });
+        const response = await apiFetch(`/api/lists?userId=${encodeURIComponent(userId)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal
+        });
         if (!response.ok) throw new Error('Could not load lists');
-        const data: (CustomList & { games: Game[] })[] = await response.json();
-        if (!cancelled) {
-          setLists(data);
-          setMembership(Object.fromEntries(data.map(list => [list.id, list.games.some(entry => entry.igdbId === game.igdbId)])));
-          setLoadError(false);
-        }
-      } catch {
-        if (!cancelled) setLoadError(true);
+        const data: (CustomList & { games?: Game[]; gameIds?: number[] })[] = await response.json();
+        if (controller.signal.aborted) return;
+        setLists(data);
+        setMembership(Object.fromEntries(data.map(list => [list.id, listContains(list, game.igdbId)])));
+        setLoadError(false);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        console.error('Could not load custom lists for the picker:', error);
+        setLoadError(true);
       } finally {
-        if (!cancelled) setLoadedRequestKey(requestKey);
+        if (!controller.signal.aborted) setLoadedRequestKey(requestKey);
       }
     };
     void load();
-    return () => { cancelled = true; };
-  }, [game, userId, token]);
+    return () => controller.abort();
+  }, [game, userId, token, reloadToken]);
 
   const toggleList = async (list: CustomList) => {
     if (!game || updatingId) return;
     setUpdatingId(list.id);
-    setLoadError(false);
+    const contains = membership[list.id] === true;
     try {
-      const response = await apiFetch(`/api/lists/${list.id}`, { headers: { Authorization: `Bearer ${token}` } });
-      if (!response.ok) throw new Error('Could not load list');
-      const data = await response.json();
-      const contains = data.games.some((entry: Game) => entry.igdbId === game.igdbId);
-      const gameIds = contains
-        ? data.games.filter((entry: Game) => entry.igdbId !== game.igdbId).map((entry: Game) => entry.igdbId)
-        : [...data.games.map((entry: Game) => entry.igdbId), game.igdbId];
-      const update = await apiFetch(`/api/lists/${list.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ name: data.name, description: data.description, isPublic: data.isPublic, gameIds })
-      });
-      if (!update.ok) throw new Error('Could not update list');
-      const nextMembership = { ...membership, [list.id]: !contains };
+      // Add and remove are single atomic, idempotent requests: no read-modify-write of the whole
+      // list, so a slow or repeated request can never drop other games from it.
+      const update = contains
+        ? await apiFetch(`/api/lists/${encodeURIComponent(list.id)}/games/${game.igdbId}`, {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${token}` }
+          })
+        : await apiFetch(`/api/lists/${encodeURIComponent(list.id)}/games`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ gameId: game.igdbId })
+          });
+      const data: { gameIds?: number[]; error?: string } = await update.json();
+      if (!update.ok) throw new Error(data.error || 'No se pudo actualizar la lista personalizada.');
+      const isInList = Array.isArray(data.gameIds) ? data.gameIds.includes(game.igdbId) : !contains;
+      const nextMembership = { ...membership, [list.id]: isInList };
       setMembership(nextMembership);
       onMembershipChange?.(game.igdbId, Object.values(nextMembership).some(Boolean));
-      notice.success(contains ? t('Juego eliminado de la lista personalizada.') : t('Juego añadido a la lista personalizada.'));
-    } catch {
-      notice.error(t('No se pudo actualizar la lista personalizada.'));
+      notice.success(isInList ? t('Juego añadido a la lista personalizada.') : t('Juego eliminado de la lista personalizada.'));
+    } catch (error) {
+      console.error('Could not update a custom list from the game picker:', error);
+      notice.error(t(userErrorMessage(error, 'No se pudo actualizar la lista personalizada.')));
     } finally {
       setUpdatingId(null);
     }
@@ -96,10 +109,10 @@ export function CustomListPicker({ game, userId, token, onClose, onMembershipCha
         },
         body: JSON.stringify({ name, description: '', gameIds: [game.igdbId] })
       });
-      if (!response.ok) throw new Error('Could not create list');
+      const createdList: CustomList & { error?: string } = await response.json();
+      if (!response.ok) throw new Error(createdList.error || 'No se pudo crear la lista.');
 
-      const createdList: CustomList = await response.json();
-      setLists(previous => [createdList, ...previous]);
+      setLists(previous => [createdList, ...previous.filter(list => list.id !== createdList.id)]);
       setMembership(previous => ({ ...previous, [createdList.id]: true }));
       setNewListName('');
       setShowCreateForm(false);
@@ -107,7 +120,7 @@ export function CustomListPicker({ game, userId, token, onClose, onMembershipCha
       notice.success(t('Lista creada y juego añadido a ella.'));
     } catch (error) {
       console.error('Could not create a custom list from the game picker:', error);
-      notice.error(t('No se pudo crear la lista.'));
+      notice.error(t(userErrorMessage(error, 'No se pudo crear la lista.')));
     } finally {
       setCreatingList(false);
     }
@@ -128,7 +141,17 @@ export function CustomListPicker({ game, userId, token, onClose, onMembershipCha
             {t('Cargando tus listas...')}
           </div>
         ) : loadError ? (
-          <p role="alert" className="py-4 text-center text-xs text-red-300">{t('No se pudieron cargar tus listas.')}</p>
+          <div role="alert" className="flex flex-col items-center gap-3 py-4 text-center">
+            <p className="text-xs text-red-300">{t('No se pudieron cargar tus listas.')}</p>
+            <button
+              type="button"
+              onClick={() => setReloadToken(value => value + 1)}
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-slate-800 px-4 text-xs font-semibold text-white transition hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              <RefreshCw aria-hidden="true" className="size-3.5" />
+              {t('Reintentar')}
+            </button>
+          </div>
         ) : (
           <div className="space-y-4 py-2">
             {lists.length === 0 ? (

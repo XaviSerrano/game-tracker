@@ -1,7 +1,7 @@
-import { apiFetch } from '../api.ts';
+import { apiFetch, userErrorMessage } from '../api.ts';
 import React, { useState, useEffect } from 'react';
 import { CustomList, Game, User } from '../types.ts';
-import { ListPlus, Trash2, Library, CheckSquare, Plus, FileSpreadsheet, Pencil, Save, X, Search, Check } from 'lucide-react';
+import { ListPlus, Trash2, Library, CheckSquare, Plus, FileSpreadsheet, Pencil, Save, X, Search, Check, LoaderCircle, RefreshCw } from 'lucide-react';
 import { useLanguage } from '../i18n.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { GameCard } from './GameCard.tsx';
@@ -26,6 +26,8 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
   const [editListDescription, setEditListDescription] = useState('');
   const [savingList, setSavingList] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [creatingList, setCreatingList] = useState(false);
   const [confirmation, setConfirmation] = useState<
     { type: 'list'; id: string } | { type: 'game'; id: number } | null
   >(null);
@@ -44,18 +46,20 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
 
   const fetchLists = async () => {
     setLoading(true);
+    setLoadError(false);
     try {
-      const res = await apiFetch(`/api/lists?userId=${currentUser.id}`, {
+      const res = await apiFetch(`/api/lists?userId=${encodeURIComponent(currentUser.id)}`, {
         headers: {
           'Authorization': `Bearer ${token}`
         }
       });
-      if (res.ok) {
-        const data = await res.json();
-        setLists(data);
-      }
+      if (!res.ok) throw new Error('Could not load lists');
+      const data = await res.json();
+      setLists(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error(err);
+      // Keep whatever was already on screen and show the error instead of a misleading empty state.
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -88,7 +92,7 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
       } catch (error) {
         if (controller.signal.aborted) return;
         setGameSearchResults([]);
-        setGameSearchError(error instanceof Error ? error.message : 'Error al buscar juegos.');
+        setGameSearchError(userErrorMessage(error, 'Error al buscar juegos.'));
       } finally {
         if (!controller.signal.aborted) setSearchingGames(false);
       }
@@ -102,8 +106,10 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
 
   const handleCreateList = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newListName.trim()) return;
+    // Ignore repeated taps while the first request is still running: it would create duplicates.
+    if (!newListName.trim() || creatingList) return;
 
+    setCreatingList(true);
     try {
       const res = await apiFetch('/api/lists', {
         method: 'POST',
@@ -118,7 +124,8 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
         })
       });
 
-      if (!res.ok) throw new Error('No se pudo crear la lista.');
+      const created = await res.json();
+      if (!res.ok) throw new Error(created?.error || 'No se pudo crear la lista.');
       setNewListName('');
       setNewListDesc('');
       setSelectedGameIds([]);
@@ -129,7 +136,9 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
       notice.success(t('Lista personalizada creada.'));
     } catch (err) {
       console.error(err);
-      notice.error(t(err instanceof Error ? err.message : 'No se pudo crear la lista.'));
+      notice.error(t(userErrorMessage(err, 'No se pudo crear la lista.')));
+    } finally {
+      setCreatingList(false);
     }
   };
 
@@ -148,7 +157,7 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
       notice.success(t('Lista personalizada eliminada.'));
     } catch (err) {
       console.error(err);
-      notice.error(t(err instanceof Error ? err.message : 'No se pudo eliminar la lista.'));
+      notice.error(t(userErrorMessage(err, 'No se pudo eliminar la lista.')));
     }
   };
 
@@ -177,7 +186,7 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
       notice.success(t('Lista actualizada.'));
     } catch (err) {
       console.error(err);
-      notice.error(t(err instanceof Error ? err.message : 'No se pudieron guardar los cambios de la lista.'));
+      notice.error(t(userErrorMessage(err, 'No se pudieron guardar los cambios de la lista.')));
     } finally {
       setSavingList(false);
     }
@@ -187,25 +196,16 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
     if (!selectedList) return;
 
     try {
-      const newGameIds = selectedList.games
-        .map(game => game.igdbId)
-        .filter(id => id !== gameId);
-
-      const res = await apiFetch(`/api/lists/${selectedList.id}`, {
-        method: 'PUT',
+      // Single atomic request: it only touches this game, never rewrites the rest of the list.
+      const res = await apiFetch(`/api/lists/${encodeURIComponent(selectedList.id)}/games/${gameId}`, {
+        method: 'DELETE',
         headers: {
-          'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          name: selectedList.name,
-          description: selectedList.description,
-          gameIds: newGameIds
-        })
+        }
       });
-
+      const data = await res.json();
       if (!res.ok) {
-        throw new Error('No se pudo eliminar el juego de la lista');
+        throw new Error(data?.error || 'No se pudo eliminar el juego de la lista.');
       }
 
       // Actualizamos la lista seleccionada inmediatamente
@@ -233,7 +233,7 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
 
     } catch (err) {
       console.error(err);
-      notice.error(t(err instanceof Error ? err.message : 'No se pudo eliminar el juego de la lista.'));
+      notice.error(t(userErrorMessage(err, 'No se pudo eliminar el juego de la lista.')));
     }
   };
 
@@ -243,20 +243,16 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
 
     setUpdatingGameId(game.igdbId);
     try {
-      const gameIds = [...selectedList.games.map(existing => existing.igdbId), game.igdbId];
-      const response = await apiFetch(`/api/lists/${selectedList.id}`, {
-        method: 'PUT',
+      const response = await apiFetch(`/api/lists/${encodeURIComponent(selectedList.id)}/games`, {
+        method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify({
-          name: selectedList.name,
-          description: selectedList.description,
-          gameIds
-        })
+        body: JSON.stringify({ gameId: game.igdbId })
       });
-      if (!response.ok) throw new Error('No se pudo añadir el juego.');
+      const data = await response.json();
+      if (!response.ok) throw new Error(data?.error || 'No se pudo añadir el juego.');
 
       const updatedList = { ...selectedList, games: [...selectedList.games, game] };
       setSelectedList(updatedList);
@@ -264,7 +260,7 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
       notice.success(t('Juego añadido a la lista personalizada.'));
     } catch (error) {
       console.error(error);
-      notice.error(t(error instanceof Error ? error.message : 'No se pudo añadir el juego.'));
+      notice.error(t(userErrorMessage(error, 'No se pudo añadir el juego.')));
     } finally {
       setUpdatingGameId(null);
     }
@@ -414,9 +410,11 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 bg-accent hover:bg-accent-hover text-on-accent font-semibold rounded-xl text-xs transition cursor-pointer"
+                disabled={creatingList || !newListName.trim()}
+                className="inline-flex items-center gap-2 px-5 py-2 bg-accent hover:bg-accent-hover text-on-accent font-semibold rounded-xl text-xs transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {t('Crear Lista')}
+                {creatingList ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : null}
+                {t(creatingList ? 'Creando...' : 'Crear Lista')}
               </button>
             </div>
           </form>
@@ -636,7 +634,14 @@ export const CustomLists: React.FC<CustomListsProps> = ({ currentUser, onSelectG
             </button>
           </div>
 
-          {loading ? (
+          {loadError && !loading ? (
+            <div role="alert" className="flex flex-col items-center gap-3 rounded-2xl border border-red-500/20 bg-[#0f121d] p-8 text-center">
+              <p className="text-sm font-semibold text-red-300">{t('No se pudieron cargar tus listas.')}</p>
+              <button type="button" onClick={() => void fetchLists()} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-slate-800 px-4 text-xs font-semibold text-white transition hover:bg-slate-700">
+                <RefreshCw aria-hidden="true" className="size-3.5" /> {t('Reintentar')}
+              </button>
+            </div>
+          ) : loading ? (
             <div className="space-y-3 animate-pulse">
               {[1, 2].map(i => (
                 <div key={i} className="h-28 bg-slate-850 rounded-2xl w-full"></div>

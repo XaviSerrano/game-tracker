@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Check, LoaderCircle, MessageSquareText, Plus, Search, Send, ThumbsUp, X } from 'lucide-react';
-import { apiFetch } from '../api.ts';
+import { apiFetch, userErrorMessage } from '../api.ts';
 import type { RoadmapSuggestion, RoadmapSuggestionStatus, User } from '../types.ts';
 import { useLanguage } from '../i18n.tsx';
 
@@ -106,7 +106,7 @@ export function Roadmap({ currentUser, token, onRequireAuth }: RoadmapProps) {
       setFormOpen(false);
       setActiveStatus('CONSIDERING');
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : t('No se pudo enviar la sugerencia.'));
+      setErrorMessage(userErrorMessage(error, t('No se pudo enviar la sugerencia.')));
     } finally {
       setSaving(false);
     }
@@ -130,7 +130,7 @@ export function Roadmap({ currentUser, token, onRequireAuth }: RoadmapProps) {
       if (!response.ok || !data.suggestion) throw new Error(data.error || 'No se pudo guardar el voto.');
       setSuggestions(previous => previous.map(item => item.id === suggestion.id ? data.suggestion : item));
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : t('No se pudo guardar el voto.'));
+      setErrorMessage(userErrorMessage(error, t('No se pudo guardar el voto.')));
     } finally {
       setBusyVoteId(null);
     }
@@ -159,7 +159,7 @@ export function Roadmap({ currentUser, token, onRequireAuth }: RoadmapProps) {
       setSuggestions(previous => previous.map(item => item.id === suggestionId ? data : item));
       setEditingId(null);
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : t('No se pudo actualizar la sugerencia.'));
+      setErrorMessage(userErrorMessage(error, t('No se pudo actualizar la sugerencia.')));
     } finally {
       setModeratingId(null);
     }

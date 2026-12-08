@@ -1392,7 +1392,7 @@ class GameDatabase {
 
       for (const gameId of gameIds) {
         await client.query(
-          `INSERT INTO "customListItems" ("listId", "gameId") VALUES ($1, $2)`,
+          `INSERT INTO "customListItems" ("listId", "gameId") VALUES ($1, $2) ON CONFLICT DO NOTHING`,
           [listId, gameId]
         );
       }
@@ -1404,6 +1404,48 @@ class GameDatabase {
     } finally {
       client.release();
     }
+  }
+
+  async createListWithItems(list: CustomList, gameIds: number[]): Promise<CustomList> {
+    const client = await this.pool.connect();
+
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `
+          INSERT INTO "customLists" (id, "userId", name, description, "createdAt")
+          VALUES ($1, $2, $3, $4, $5)
+        `,
+        [list.id, list.userId, list.name, list.description ?? '', list.createdAt]
+      );
+      for (const gameId of gameIds) {
+        await client.query(
+          `INSERT INTO "customListItems" ("listId", "gameId") VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+          [list.id, gameId]
+        );
+      }
+      await client.query('COMMIT');
+      return list;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async addListItem(listId: string, gameId: number): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO "customListItems" ("listId", "gameId") VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+      [listId, gameId]
+    );
+  }
+
+  async removeListItem(listId: string, gameId: number): Promise<void> {
+    await this.pool.query(
+      `DELETE FROM "customListItems" WHERE "listId" = $1 AND "gameId" = $2`,
+      [listId, gameId]
+    );
   }
 
   // ==================================================

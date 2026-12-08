@@ -24,9 +24,9 @@ test('API client preserves web requests and uses native HTTP only for Android AP
     globalThis.fetch = async (path, init) => {
       assert.equal(path, '/api/auth/me');
       assert.equal(init.credentials, 'include');
-      return new Response('web');
+      return Response.json({ source: 'web' });
     };
-    assert.equal(await (await apiFetch('/api/auth/me', { credentials: 'include' })).text(), 'web');
+    assert.deepEqual(await (await apiFetch('/api/auth/me', { credentials: 'include' })).json(), { source: 'web' });
 
     capacitor.isNativePlatform = () => true;
     nativeResponse = async () => ({
@@ -60,5 +60,52 @@ test('API client preserves web requests and uses native HTTP only for Android AP
     globalThis.fetch = originalFetch;
     globalThis.Capacitor = originalCapacitor;
     globalThis.androidBridge = originalBridge;
+  }
+});
+
+test('API client retries transient failures and never hands HTML or raw network errors to the UI', async () => {
+  const originalFetch = globalThis.fetch;
+  const server = await createServer({ configFile: false, server: { middlewareMode: true }, appType: 'custom' });
+  try {
+    const { apiFetch, ApiError, API_ERROR_MESSAGES, userErrorMessage } = await server.ssrLoadModule('/src/api.ts');
+    const htmlPage = status => new Response('<!DOCTYPE html><html>Service Unavailable</html>', { status, headers: { 'Content-Type': 'text/html' } });
+
+    // A read that meets Render's HTML 503 page is retried and then succeeds.
+    let calls = 0;
+    globalThis.fetch = async () => (++calls === 1 ? htmlPage(503) : Response.json({ items: [1] }));
+    const recovered = await apiFetch('/api/games/search?q=rabb');
+    assert.equal(calls, 2);
+    assert.deepEqual(await recovered.json(), { items: [1] });
+
+    // An HTML page that is still there after the retries becomes a JSON error, never a parse error.
+    globalThis.fetch = async () => htmlPage(200);
+    const html = await apiFetch('/api/lists?userId=u1', { method: 'DELETE' });
+    assert.equal(html.status, 502);
+    assert.deepEqual(await html.json(), { error: API_ERROR_MESSAGES.unavailable });
+
+    // A write that may have reached the server is never sent twice.
+    calls = 0;
+    globalThis.fetch = async () => { calls++; throw new TypeError('Failed to fetch'); };
+    await assert.rejects(apiFetch('/api/lists', { method: 'POST', body: '{}' }), error => {
+      assert.ok(error instanceof ApiError);
+      assert.equal(error.kind, 'network');
+      assert.equal(error.message, API_ERROR_MESSAGES.network);
+      return true;
+    });
+    assert.equal(calls, 1);
+
+    // JSON errors from our own API pass through untouched.
+    globalThis.fetch = async () => Response.json({ error: 'El nombre de la lista es obligatorio.' }, { status: 400 });
+    const invalid = await apiFetch('/api/lists', { method: 'POST', body: '{}' });
+    assert.equal(invalid.status, 400);
+    assert.deepEqual(await invalid.json(), { error: 'El nombre de la lista es obligatorio.' });
+
+    // Technical messages are replaced by the screen's own fallback text.
+    assert.equal(userErrorMessage(new SyntaxError(`Unexpected token '<', "<!DOCTYPE "... is not valid JSON`), 'x'), API_ERROR_MESSAGES.invalid);
+    assert.equal(userErrorMessage(new Error('Unable to resolve host "gametracker-wk5b.onrender.com"'), 'Fallback'), 'Fallback');
+    assert.equal(userErrorMessage(new Error('La lista no existe.'), 'Fallback'), 'La lista no existe.');
+  } finally {
+    await server.close();
+    globalThis.fetch = originalFetch;
   }
 });

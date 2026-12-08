@@ -1,4 +1,4 @@
-import { apiFetch } from '../api.ts';
+import { apiFetch, userErrorMessage } from '../api.ts';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Gamepad2, RefreshCw, Search, SlidersHorizontal, Users } from 'lucide-react';
 import { Game, GameStatus, User, UserGame } from '../types.ts';
@@ -167,7 +167,7 @@ export const Discover: React.FC<DiscoverProps> = ({ onSelectGame, onSelectUser, 
       setPopularHasMore(data.hasMore);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
-      setHomeError(error instanceof Error ? error.message : 'Error inesperado al cargar el catálogo.');
+      setHomeError(userErrorMessage(error, 'Error inesperado al cargar el catálogo.'));
     } finally {
       if (!signal?.aborted) {
         setLoadingHome(false);
@@ -206,12 +206,12 @@ export const Discover: React.FC<DiscoverProps> = ({ onSelectGame, onSelectUser, 
       if (genreResult.status === 'fulfilled') setGenres(genreResult.value);
       else {
         console.error('Error loading genres:', genreResult.reason);
-        errors.push(genreResult.reason instanceof Error ? genreResult.reason.message : 'No se pudieron cargar los géneros.');
+        errors.push(userErrorMessage(genreResult.reason, 'No se pudieron cargar los géneros.'));
       }
       if (platformResult.status === 'fulfilled') setPlatforms(platformResult.value);
       else {
         console.error('Error loading platforms:', platformResult.reason);
-        errors.push(platformResult.reason instanceof Error ? platformResult.reason.message : 'No se pudieron cargar las plataformas.');
+        errors.push(userErrorMessage(platformResult.reason, 'No se pudieron cargar las plataformas.'));
       }
       setTaxonomyError(errors.length ? errors.join(' ') : null);
       setLoadingTaxonomies(false);
@@ -264,7 +264,7 @@ export const Discover: React.FC<DiscoverProps> = ({ onSelectGame, onSelectUser, 
         } catch (error) {
           if (error instanceof DOMException && error.name === 'AbortError') return;
           setUsers([]);
-          setApiError(error instanceof Error ? error.message : 'Error inesperado al buscar usuarios.');
+          setApiError(userErrorMessage(error, 'Error inesperado al buscar usuarios.'));
         } finally {
           if (!controller.signal.aborted) setLoading(false);
         }
@@ -310,7 +310,7 @@ export const Discover: React.FC<DiscoverProps> = ({ onSelectGame, onSelectUser, 
         setHasMore(Boolean(data?.hasMore));
       } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') return;
-        setApiError(error instanceof Error ? error.message : 'Error inesperado al consultar IGDB.');
+        setApiError(userErrorMessage(error, 'Error inesperado al consultar IGDB.'));
         if (!isAppending) setGames([]);
       } finally {
         if (!controller.signal.aborted) {
@@ -359,7 +359,7 @@ export const Discover: React.FC<DiscoverProps> = ({ onSelectGame, onSelectUser, 
       } catch (error) {
         if (controller.signal.aborted) return;
         console.error('Error loading library statuses for Discover:', error);
-        setQuickActionMessage(`Error: ${error instanceof Error ? error.message : 'No se pudo cargar tu biblioteca.'}`);
+        setQuickActionMessage(`Error: ${userErrorMessage(error, 'No se pudo cargar tu biblioteca.')}`);
       } finally {
         if (!controller.signal.aborted) setLoadingLibrary(false);
       }
@@ -467,7 +467,7 @@ export const Discover: React.FC<DiscoverProps> = ({ onSelectGame, onSelectUser, 
       notice.success(t(enabled ? '¡Juego añadido a tu wishlist!' : 'Juego removido de tu wishlist.'));
     } catch (error) {
       console.error('Could not update wishlist:', error);
-      notice.error(t(error instanceof Error ? error.message : 'No se pudo añadir el juego.'));
+      notice.error(t(userErrorMessage(error, 'No se pudo añadir el juego.')));
     } finally {
       setSavingWishlistGameId(null);
     }
